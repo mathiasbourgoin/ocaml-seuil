@@ -102,6 +102,17 @@ let wait_ready port pid =
   in
   loop ()
 
+let wait_socket path =
+  let deadline = Unix.gettimeofday () +. 5. in
+  let rec loop () =
+    if Sys.file_exists path then ()
+    else if Unix.gettimeofday () >= deadline then fail "replacement socket readiness timeout"
+    else (
+      ignore (Unix.select [] [] [] 0.05);
+      loop ())
+  in
+  loop ()
+
 let read_journal path =
   let input = open_in_bin path in
   Fun.protect ~finally:(fun () -> close_in input) (fun () ->
@@ -270,6 +281,8 @@ let expect_startup_refusal ?(mode = []) ?(issuer = "https://id.proof.example")
 
 let () =
   if Array.length Sys.argv <> 2 then fail "loopback executable argument";
+  let private_profile_tests =
+    Sys.getenv_opt "SEUIL_ID_SKIP_PRIVATE_PROFILE" <> Some "opam-sandbox" in
   with_database (fun database ->
     with_server Sys.argv.(1) database (fun port ->
       let check path expected =
@@ -303,6 +316,10 @@ let () =
       expect "wrong Host is rejected"
         (String.starts_with ~prefix:"HTTP/1.1 400"
            (request port ~host:"outside.example" "/login"))));
+  (* The opam build sandbox remaps ownership of its source ancestors. A
+     private-path test there would correctly refuse that fixture. CI runs
+     this block in the checkout, where the path has its real owner. *)
+  if private_profile_tests then
   with_private_database (fun database ->
     with_server ~mode:[ "--enrolment" ] Sys.argv.(1) database (fun port ->
       expect "enrolment page enabled"
@@ -341,6 +358,7 @@ let () =
     with_server
       ~mode:[ "--replacement-socket"; "owner"; socket; uid; other_uid ]
       Sys.argv.(1) database (fun port ->
+        wait_socket socket;
         expect "replacement listener created"
           (Sys.file_exists socket);
         expect "replacement socket mode is private"
@@ -363,12 +381,14 @@ let () =
     with_server
       ~mode:[ "--replacement-socket"; "owner"; socket; other_uid; uid ]
       Sys.argv.(1) database (fun _ ->
+        wait_socket socket;
         expect "browser peer cannot prepare replacement"
           (String.starts_with ~prefix:"HTTP/1.1 403"
              (request_replacement ~route:"/replacement/prepare" socket)));
     with_server
       ~mode:[ "--replacement-socket"; "owner"; socket; uid; other_uid ]
       Sys.argv.(1) database (fun _ ->
+        wait_socket socket;
         let id = match !prepared with
           | Some id -> id | None -> fail "missing prepared replacement" in
         let response = request_replacement
@@ -393,4 +413,8 @@ let () =
       (Digest.file database = before));
   with_database (fun database ->
     expect_startup_refusal ~mode:[ "--enrolment" ] Sys.argv.(1) database);
-  print_endline "loopback HTTP boundary: profile and refusal checks passed"
+  print_endline
+    (if private_profile_tests then
+       "loopback HTTP boundary: profile and refusal checks passed"
+     else
+       "loopback HTTP boundary: default and refusal checks passed; private profiles run in checkout CI")
