@@ -1,0 +1,109 @@
+(library
+ (name seuil_id_http)
+ (public_name seuil-id.http)
+ (modules
+  browser_http
+  private_socket
+  private_local_file
+  private_custody
+  string_fields
+  bootstrap_http
+  replacement_http
+  activation_admission
+  activation_worker
+  checkpoint_wire
+  checkpoint_client
+  activation_service
+  runner_authority
+  runner_online_id
+  runner_online_authority
+  runner_online_tls
+  runner_online_wire
+  runner_online_service
+  runner_online_client
+  runner_activation_ledger
+  runner_activation_schema
+  runner_lane_ledger
+  runner_online_store)
+ (private_modules
+  private_local_file
+  private_custody
+  string_fields
+  activation_admission
+  activation_worker
+  checkpoint_wire
+  checkpoint_client
+  activation_service
+  runner_online_tls
+  runner_online_wire
+  runner_online_service
+  runner_online_client
+  runner_activation_ledger
+  runner_activation_schema
+  runner_lane_ledger
+  runner_online_store)
+ (preprocess
+  (per_module
+   ((action
+     (progn
+      (echo "open Runner_online_store\n")
+      (cat %{input-file})))
+    Runner_activation_ledger
+    Runner_lane_ledger
+    Private_local_file)))
+ (foreign_stubs
+  (language c)
+  (names peer_uid_stubs))
+ (libraries
+  seuil_id_store
+  cohttp-eio
+  cohttp
+  http
+  eio
+  eio.unix
+  unix
+  threads
+  uri
+  cstruct
+  yojson
+  base64
+  mtime
+  digestif
+  x509
+  tls-eio
+  logs
+  ptime.clock.os
+  domain-name))
+
+(copy_files ../id_store/runner_activation_ledger.ml)
+
+(copy_files ../id_store/runner_activation_ledger.mli)
+
+(copy_files ../id_store/runner_activation_schema.ml)
+
+(copy_files ../id_store/runner_activation_schema.mli)
+
+(copy_files ../id_store/runner_lane_ledger.ml)
+
+(copy_files ../id_store/runner_lane_ledger.mli)
+
+(copy_files ../id_store/private_local_file.ml)
+
+(copy_files ../id_store/private_local_file.mli)
+
+(copy_files ../id_store/private_custody.ml)
+
+(copy_files ../id_store/private_custody.mli)
+
+(executable
+ (name seuil_id_loopback)
+ (public_name seuil-id-loopback)
+ (package seuil-id)
+ (modules seuil_id_loopback)
+ (libraries
+  seuil_id_http
+  seuil_id_store
+  eio_main
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  unix))

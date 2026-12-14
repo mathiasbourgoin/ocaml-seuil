@@ -1,0 +1,44 @@
+(test
+ (name channel_crypto_test)
+ (package seuil-channel-crypto)
+ (libraries seuil_channel_crypto))
+
+(test
+ (name keyfile_test)
+ (package seuil-channel-crypto)
+ (libraries seuil_channel_crypto seuil_channel_keyfile unix))
+
+(rule
+ (alias runtest)
+ (package seuil-channel-crypto)
+ (deps
+  check_keyfile_mutations.py
+  keyfile_test.ml
+  ../openssl_engine.c
+  ../openssl_engine.h
+  ../channel_crypto_stubs.c
+  ../seuil_channel_crypto.ml
+  ../seuil_channel_crypto.mli
+  ../seuil_channel_keyfile.ml
+  ../seuil_channel_keyfile.mli)
+ (action
+  (chdir %{workspace_root}
+   (setenv SEUIL_PROVIDER_ROOT %{workspace_root}
+    (run python3 test/check_keyfile_mutations.py)))))
+
+(rule
+ (alias runtest)
+ (package seuil-channel-crypto)
+ (deps
+  check_mutations.py
+  channel_crypto_test.ml
+  ../openssl_engine.c
+  ../openssl_engine.h
+  ../channel_crypto_stubs.c
+  ../seuil_channel_crypto.ml
+  ../seuil_channel_crypto.mli
+  (glob_files openssl-3.1/openssl/*))
+ (action
+  (chdir %{workspace_root}
+   (setenv SEUIL_PROVIDER_ROOT %{workspace_root}
+    (run python3 test/check_mutations.py)))))

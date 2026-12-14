@@ -1,0 +1,17 @@
+; The storage conformance kits: seuil's credential, challenge,
+; redemption and enrolment-grant storage kits, installed as the
+; seuil-conformance package so a consumer runs its own storage adapters
+; against them without copying seuil's test sources. A package of its own,
+; not a sub-library of seuil: alcotest is a dependency here, and lib/dune and
+; seuil.opam stay independent of this test-only dependency.
+
+(library
+ (name seuil_storage_conformance)
+ (public_name seuil-conformance)
+ (modules
+  concurrently
+  credential_kit
+  challenge_kit
+  redemption_kit
+  enrolment_grant_kit)
+ (libraries seuil alcotest))

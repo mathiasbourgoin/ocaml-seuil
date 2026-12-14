@@ -1,0 +1,13 @@
+(library
+ (name seuil)
+ (public_name seuil)
+ (libraries
+  kdf.pbkdf
+  digestif.c
+  mirage-crypto
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  mirage-crypto-ec
+  unix)
+ (instrumentation
+  (backend mutaml)))

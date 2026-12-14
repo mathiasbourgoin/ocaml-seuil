@@ -1,0 +1,103 @@
+module Subject = struct
+  type t = string
+  type id = string
+  let id x = x
+  let is_global_administrator _ = false
+end
+
+module Resource = struct
+  type t = { id : string; required : int option }
+  type id = string
+  type container_id = string
+  type role = int
+  let id r = r.id
+  let container _ = "scope"
+  let compare_role = Int.compare
+  let administrative_role = 10
+  let required_role r = r.required
+end
+
+module Guard = Seuil.Guard (Subject) (Resource) ()
+
+let expect label value = if not value then failwith label
+let denied = function Error Seuil.Denied -> true | Ok _ -> false
+
+let guard_case ?(required = Some 5) ?(container_role = Some 5)
+    ?(resource_role = None) ?(eligible = Ok (Some Seuil.{ from = 0.; until = 100. }))
+    ?(excluded = Ok false) () =
+  let request = Guard.{ subject = "alice";
+    resource = Resource.{ id = "document"; required };
+    roles = (fun _ _ -> container_role);
+    resource_role = (fun _ _ -> resource_role);
+    eligible = (fun _ _ -> eligible);
+    excluded = (fun _ _ -> excluded) } in
+  Guard.decide ~now:50. request
+
+module Credentials = struct
+  type subject = string
+  type credential_ref = int
+  let row : (subject * Seuil.token_digest * float * Seuil.credential_status) option ref = ref None
+  let lookup _ = !row
+  let revoke_credential _ _ = Error Seuil.Not_found
+  let delete_expired ~before:_ = Ok 0
+end
+
+module Binding = struct
+  type t = string
+  let same = String.equal
+end
+
+module Challenges = struct
+  type binding = string
+  type challenge_ref = int
+  let row : (Seuil.token_digest * binding * float * bool ref) option ref = ref None
+  let insert ~digest ~binding ~issued_at:_ ~expiry =
+    row := Some (digest, binding, expiry, ref false); 1
+  let find digest =
+    match !row with
+    | Some (stored, binding, _, _) when Seuil.token_matches digest stored ->
+        Some (1, binding, stored)
+    | _ -> None
+  let expiry _ = match !row with Some (_, _, expiry, _) -> Some expiry | None -> None
+  let consume_challenge _ =
+    match !row with
+    | Some (_, _, _, used) when not !used -> used := true; Seuil.Consumed
+    | _ -> Seuil.Not_consumed
+end
+
+module Challenge = Seuil.Challenge (Binding) (Challenges)
+
+let () =
+  expect "classified valid request" (Result.is_ok (guard_case ()));
+  expect "unclassified resource" (denied (guard_case ~required:None ()));
+  expect "missing role" (denied (guard_case ~container_role:None ()));
+  expect "missing eligibility" (denied (guard_case ~eligible:(Ok None) ()));
+  expect "storage failure" (denied (guard_case ~eligible:(Error Seuil.Storage_unavailable) ()));
+  expect "excluded" (denied (guard_case ~excluded:(Ok true) ()));
+  expect "exclusion failure" (denied (guard_case ~excluded:(Error Seuil.Storage_unavailable) ()));
+  expect "lower resource role cannot reduce scope role"
+    (Result.is_ok (guard_case ~resource_role:(Some 1) ()));
+  expect "higher resource role can grant"
+    (Result.is_ok (guard_case ~container_role:(Some 1) ~resource_role:(Some 5) ()));
+  expect "expired eligibility" (denied (guard_case ~eligible:(Ok (Some Seuil.{ from = 0.; until = 49. })) ()));
+  let digest = Seuil.hash_token "test-token" in
+  Credentials.row := Some ("alice", digest, 100., Seuil.Active);
+  let authenticate token = Seuil.bearer_authenticate (module Credentials) ~now:(fun () -> 50.) token in
+  expect "active token" (authenticate "test-token" = Ok "alice");
+  expect "wrong token" (denied (authenticate "wrong-token"));
+  Credentials.row := Some ("alice", digest, 50., Seuil.Active);
+  expect "expired row still present" (denied (authenticate "test-token"));
+  Credentials.row := Some ("alice", digest, 100., Seuil.Inactive);
+  expect "revoked row still present" (denied (authenticate "test-token"));
+  Credentials.row := None;
+  expect "absent token" (denied (authenticate "test-token"));
+  let now () = 50. in
+  let token = match Challenge.issue ~now ~binding:"request-a" ~ttl:20. with
+    | Ok value -> value | Error _ -> failwith "challenge issue" in
+  expect "wrong binding denied"
+    (denied (Challenge.consume ~now ~binding:"request-b" token));
+  expect "first consumption" (Result.is_ok (Challenge.consume ~now ~binding:"request-a" token));
+  expect "replay denied" (denied (Challenge.consume ~now ~binding:"request-a" token));
+  let expired = match Challenge.issue ~now ~binding:"request-a" ~ttl:1. with
+    | Ok value -> value | Error _ -> failwith "challenge issue" in
+  expect "expired challenge" (denied (Challenge.consume ~now:(fun () -> 52.) ~binding:"request-a" expired))

@@ -1,0 +1,18 @@
+(library
+ (name seuil_content_device_membership)
+ (public_name seuil-id.content-device-membership)
+ (modules membership core)
+ (private_modules core)
+ (foreign_stubs
+  (language c)
+  (names tty_stubs))
+ (libraries
+  seuil_content_device
+  seuil_content_device_online
+  seuil
+  seuil_id_http
+  seuil_id_store
+  digestif
+  mirage-crypto-rng
+  mtime
+  unix))

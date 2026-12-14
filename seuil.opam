@@ -1,0 +1,47 @@
+opam-version: "2.0"
+synopsis: "Identity and authorization library for OCaml"
+description: """
+Seuil provides authentication and authorization interfaces for OCaml
+applications. The core library opens no port, exposes no HTTP route, and
+leaves persistence to caller-provided storage modules.
+"""
+maintainer: ["Seuil contributors <5654071+mathiasbourgoin@users.noreply.github.com>"]
+authors: ["Seuil contributors <5654071+mathiasbourgoin@users.noreply.github.com>"]
+license: "MIT"
+homepage: "https://github.com/mathiasbourgoin/ocaml-seuil"
+bug-reports: "https://github.com/mathiasbourgoin/ocaml-seuil/issues"
+dev-repo: "git+https://github.com/mathiasbourgoin/ocaml-seuil.git"
+
+# The compiler is pinned to the 5.3 series: the newest on which the mutation
+# tool solves from the public opam repository.
+#
+# kdf is the key-derivation package, and it fixes the crypto side of the whole
+# dependency set: kdf declares mirage-crypto {>= "1.0.0"} while the older pbkdf
+# declares mirage-crypto {< "1.0.0"}. By their own metadata the two are
+# mutually exclusive, so seuil takes the maintained side and never resolves
+# mirage-crypto 0.11.3. PBKDF2-HMAC-SHA256 remains the required algorithm; only
+# the package providing it changed.
+depends: [
+  "ocaml" {>= "5.3.0" & < "5.4.0"}
+  "dune" {>= "3.24"}
+  "kdf" {>= "1.1.1"}
+  "mirage-crypto" {>= "1.0.0"}
+  "mirage-crypto-rng" {>= "1.0.0"}
+  "mirage-crypto-ec" {>= "1.0.0"}
+  "digestif" {>= "1.2.0"}
+  "alcotest" {with-test & >= "1.7.0"}
+  "mutaml" {with-test & >= "0.3"}
+  "ocamlfind" {with-test}
+]
+
+# Stated rather than left to the solver's mood, so that a resolution which
+# would reintroduce the 0.x branch fails loudly instead of quietly.
+conflicts: [
+  "pbkdf"
+  "mirage-crypto" {< "1.0.0"}
+]
+
+build: [
+  ["dune" "build" "-p" name "-j" jobs]
+  ["dune" "runtest" "-p" name "-j" jobs] {with-test}
+]

@@ -1,0 +1,9 @@
+(library
+ (name seuil_guard)
+ (modules repo version probe switch_guard)
+ (libraries unix))
+
+(executable
+ (name check_switch)
+ (modules check_switch)
+ (libraries seuil_guard))

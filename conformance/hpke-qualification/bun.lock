@@ -1,0 +1,21 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "seuil-hpke-qualification",
+      "dependencies": {
+        "@hpke/common": "1.9.0",
+        "@hpke/core": "1.8.0",
+      },
+    },
+  },
+  "overrides": {
+    "@hpke/common": "1.9.0",
+  },
+  "packages": {
+    "@hpke/common": ["@hpke/common@1.9.0", "", {}, "sha512-Sdxj4KqtmBt8FiwRkNLxXF+peqLR3FwVxtnsemiiEzClgslckRpFv3yK8mchoCwvyRwLOMS3Y2Z9ND2bq3sRVg=="],
+
+    "@hpke/core": ["@hpke/core@1.8.0", "", { "dependencies": { "@hpke/common": "^1.9.0" } }, "sha512-yHuo+2q4HSPUFuxcg87Kiy7QZRk4IeR+cwBB0qW8fHnr71bnRCArM39Cq1bWHBt75gTyeERGD/v1H14yPB2wyw=="],
+  }
+}

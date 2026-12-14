@@ -1,0 +1,5 @@
+(library
+ (name seuil_content_device)
+ (public_name seuil-id.content-device)
+ (modules grant lifecycle device_authority)
+ (libraries mtime seuil_id_client digestif))

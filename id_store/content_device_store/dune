@@ -1,0 +1,6 @@
+(library
+ (name seuil_content_device_store)
+ (public_name seuil-id-test-fixtures.content-device-store)
+ (modules local_grants membership_store_fixture)
+ (private_modules local_grants)
+ (libraries seuil_content_device seuil_id_store digestif mtime unix))

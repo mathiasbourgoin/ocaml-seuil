@@ -1,0 +1,31 @@
+; The mutation harness library remains internal. Its command-line runner is
+; installed as [seuil-mutation], so consumers can apply a score baseline.
+
+(library
+ (name seuil_mutation)
+ (modules
+  outcome
+  harness
+  report
+  score_gate
+  guarantee
+  tier
+  provenance
+  equivalence
+  audit
+  obligation)
+ (libraries unix seuil_guard))
+
+(executable
+ (name check_mutation)
+ (public_name seuil-mutation)
+ (package seuil)
+ (modules check_mutation cli_output)
+ (libraries seuil_mutation seuil_guard unix))
+
+(test
+ (name cli_output_test)
+ (package seuil)
+ (modules cli_output_test)
+ (libraries unix)
+ (deps check_mutation.exe))

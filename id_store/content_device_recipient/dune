@@ -1,0 +1,26 @@
+(library
+ (name seuil_content_device_recipient)
+ (public_name seuil-id.content-device-recipient)
+ (modules recipient publication core join)
+ (private_modules core join)
+ (libraries
+  seuil_content_device
+  seuil_content_device_online
+  seuil_id_store
+  digestif
+  mtime
+  unix))
+
+(library
+ (name seuil_recipient_grant_fixture)
+ (public_name seuil-id-test-fixtures.recipient-grant)
+ (wrapped false)
+ (modules recipient_grant_fixture integration_fixture)
+ (private_modules integration_fixture)
+ (libraries
+  seuil_content_device
+  seuil_content_device_store
+  seuil_id_store
+  digestif
+  mtime
+  unix))

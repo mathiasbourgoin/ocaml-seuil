@@ -1,0 +1,17 @@
+(env
+ (test
+  (c_flags (:standard -DSEUIL_TEST_HOOKS))))
+
+(library
+ (name seuil_channel_crypto)
+ (public_name seuil-channel-crypto)
+ (modules seuil_channel_crypto)
+ (foreign_stubs (language c) (names channel_crypto_stubs openssl_engine)
+  (flags (:standard -Wall -Wextra)))
+ (c_library_flags -lcrypto -lpthread))
+
+(library
+ (name seuil_channel_keyfile)
+ (public_name seuil-channel-crypto.keyfile)
+ (modules seuil_channel_keyfile)
+ (libraries seuil_channel_crypto unix))

@@ -1,0 +1,49 @@
+opam-version: "2.0"
+synopsis: "Seuil-id: the identity service built on seuil"
+description: """
+The local identity service built on seuil. It includes a SQLite
+store with fixed durability and concurrency pragmas, a versioned schema, the
+seuil-id-admin command for migration and atomic revocation, a bounded loopback
+browser edge for assertion login and first-passkey enrolment, and seuil's
+storage signatures implemented over the database.
+A package of its own so that the seuil library itself carries no SQL and
+no database binding.
+"""
+maintainer: ["Seuil contributors <5654071+mathiasbourgoin@users.noreply.github.com>"]
+authors: ["Seuil contributors <5654071+mathiasbourgoin@users.noreply.github.com>"]
+license: "MIT"
+homepage: "https://github.com/mathiasbourgoin/ocaml-seuil"
+bug-reports: "https://github.com/mathiasbourgoin/ocaml-seuil/issues"
+dev-repo: "git+https://github.com/mathiasbourgoin/ocaml-seuil.git"
+
+depends: [
+  "ocaml" {>= "5.3.0" & < "5.4.0"}
+  "dune" {>= "3.24"}
+  "sqlite3" {>= "5.0.0"}
+  "mirage-crypto-rng" {>= "1.0.0"}
+  "mirage-crypto-ec" {>= "1.0.0"}
+  "cohttp-eio" {= "6.3.0"}
+  "cohttp" {= "6.3.0"}
+  "http" {= "6.3.0"}
+  "eio" {>= "1.6"}
+  "eio_main" {>= "1.6"}
+  "uri" {>= "4.4.0"}
+  "cstruct" {>= "6.2.0"}
+  "base64" {>= "3.5.2"}
+  "mtime" {>= "2.1.0"}
+  "digestif" {>= "1.2.0"}
+  "tls-eio" {= "2.1.3"}
+  "x509" {>= "1.2.0"}
+  "logs" {>= "0.10.0"}
+  "ptime" {>= "1.2.0"}
+  "domain-name" {>= "0.5.0"}
+  "yojson"
+  "seuil" {= version}
+  "alcotest" {with-test & >= "1.7.0"}
+
+]
+
+build: [
+  ["dune" "build" "-p" name "-j" jobs]
+  ["dune" "runtest" "-p" name "-j" jobs] {with-test}
+]

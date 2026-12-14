@@ -1,0 +1,6 @@
+(library
+ (name seuil_content_device_online)
+ (public_name seuil-id.content-device-online)
+ (modules runner_authority epoch_guard)
+ (private_modules epoch_guard)
+ (libraries seuil_content_device seuil_id_http mtime))

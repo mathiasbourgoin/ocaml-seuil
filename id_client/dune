@@ -1,0 +1,11 @@
+; The id-client verification library: token v1 and key-set v1
+; verification, and the reloader that keeps a verifier's key set current.
+; A library of its own rather than modules of lib/: lib/seuil.ml is one
+; self-contained module that the suite compiles on its own, and a consumer
+; that only verifies tokens links this and nothing of the guard.
+
+(library
+ (name seuil_id_client)
+ (public_name seuil.id_client)
+ (modules tlv token_v1 key_set_v1 reloader)
+ (libraries digestif.c mirage-crypto-ec unix))

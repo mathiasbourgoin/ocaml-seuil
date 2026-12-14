@@ -1,0 +1,17 @@
+# Token v1 vector manifest, written by
+# conformance/generate_token_v1_vectors.py. Do not edit: rerun the generator.
+#
+# One line per file, two fields separated by a single space:
+#
+#   sha256 path
+#
+# sha256 is the file's SHA-256 in lowercase hex, path its path from the
+# repository root: first the specifications the vectors were generated from
+# (docs/key-set-v1.md for the key-set prefix the wrong-prefix-key-set vector
+# signs under), then the vector files themselves. The test suite fails
+# when a file's current hash differs from the one recorded here, so neither
+# specification can change without the vectors being regenerated.
+a0a4fd1f987e6bd996da7b9980d696a59feddeac623f6c617d38010a1ab1520c docs/token-v1.md
+0f572c682b4233249642e2fdf78419d2294cf8ca07788ab8c830a63926d1a8fe docs/key-set-v1.md
+820ce5dea87b41b3d635cef93954b710770bcc0d5fdadc342ca594dace273143 conformance/token-v1-vectors.txt
+6602663d03d9fd12fae133caff2f0adaa0fa4cb80c49adb42ef8b4cbb023773c conformance/ed25519-rfc8032-vectors.txt

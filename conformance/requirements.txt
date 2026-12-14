@@ -1,0 +1,3 @@
+# The one package conformance/generate_token_v1_vectors.py imports, pinned:
+# the generator refuses to run under any other version.
+cryptography==49.0.0

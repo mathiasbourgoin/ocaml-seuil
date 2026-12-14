@@ -1,0 +1,17 @@
+# Experimental, uninstalled user-service example. See id_http/README.md.
+# Restricted nonsecret placeholders only; this is not a general renderer.
+[Unit]
+Description=Seuil isolated identity loopback profile
+
+[Service]
+Type=simple
+ExecStart=@BINARY@ @DATABASE@ @ISSUER@ @RP@ 127.0.0.1 @PORT@
+Restart=no
+KillSignal=SIGINT
+TimeoutStopSec=10s
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=default.target

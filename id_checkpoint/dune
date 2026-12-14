@@ -1,0 +1,66 @@
+(library
+ (name seuil_checkpoint_internal)
+ (modules
+  connection
+  private_local_file
+  private_custody
+  checkpoint_store
+  runner_activation_schema
+  checkpoint_http
+  checkpoint_wire
+  string_fields
+  activation_worker
+  activation_admission)
+ (libraries
+  seuil_id_http
+  sqlite3
+  digestif
+  cohttp-eio
+  cohttp
+  http
+  eio
+  eio.unix
+  unix
+  threads
+  yojson
+  base64
+  mtime
+  mirage-crypto-rng.unix))
+
+; Single canonical sources, rebuilt by Dune; this library is not installed.
+
+(copy_files ../id_store/connection.ml)
+
+(copy_files ../id_store/connection.mli)
+
+(copy_files ../id_store/private_local_file.ml)
+
+(copy_files ../id_store/private_local_file.mli)
+
+(copy_files ../id_store/private_custody.ml)
+
+(copy_files ../id_store/private_custody.mli)
+
+(copy_files ../id_store/checkpoint_store.ml)
+
+(copy_files ../id_store/checkpoint_store.mli)
+
+(copy_files ../id_store/runner_activation_schema.ml)
+
+(copy_files ../id_store/runner_activation_schema.mli)
+
+(copy_files ../id_http/checkpoint_wire.ml)
+
+(copy_files ../id_http/checkpoint_wire.mli)
+
+(copy_files ../id_http/string_fields.ml)
+
+(copy_files ../id_http/string_fields.mli)
+
+(copy_files ../id_http/activation_worker.ml)
+
+(copy_files ../id_http/activation_worker.mli)
+
+(copy_files ../id_http/activation_admission.ml)
+
+(copy_files ../id_http/activation_admission.mli)

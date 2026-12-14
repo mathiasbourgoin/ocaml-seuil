@@ -1,0 +1,5 @@
+_build/
+_opam/
+.seuil-worktrees/
+*.install
+/compile_commands.json

@@ -1,0 +1,2 @@
+File "authorized_of_ids_exported.ml", line 28, characters 32-44:
+Error: Unbound value "Proof.of_ids"

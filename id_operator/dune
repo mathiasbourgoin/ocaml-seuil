@@ -1,0 +1,64 @@
+(library
+ (name seuil_online_operator_internal)
+ (modules online_operator runner_registration_operator private_profile_file private_local_file)
+ (private_modules private_profile_file private_local_file)
+ (preprocess
+  (per_module
+   ((action
+     (progn
+      (echo "open Seuil_id_store\n")
+      (cat %{input-file})))
+    Private_local_file)
+   ((action
+     (progn
+      (echo "module Connection = Seuil_id_store.Connection\n")
+      (cat %{input-file})))
+    Private_profile_file)))
+ (libraries
+  seuil_id_store
+  seuil_id_http
+  seuil_checkpoint_internal
+  eio_main
+  eio.unix
+  unix
+  mtime
+  x509
+  yojson
+  digestif
+  mirage-crypto-rng.unix))
+
+(executable
+ (name seuil_runner_register)
+ (public_name seuil-runner-register)
+ (package seuil-id)
+ (modules seuil_runner_register)
+ (libraries seuil_online_operator_internal))
+
+(executable
+ (name seuil_online_id)
+ (public_name seuil-id-online)
+ (package seuil-id)
+ (modules seuil_online_id)
+ (libraries seuil_online_operator_internal))
+
+(copy_files ../id_store/private_profile_file.ml)
+
+(copy_files ../id_store/private_profile_file.mli)
+
+(copy_files ../id_store/private_local_file.ml)
+
+(copy_files ../id_store/private_local_file.mli)
+
+(executable
+ (name seuil_checkpoint_service)
+ (public_name seuil-checkpoint-service)
+ (package seuil-id)
+ (modules seuil_checkpoint_service)
+ (libraries seuil_online_operator_internal))
+
+(executable
+ (name seuil_runner_store)
+ (public_name seuil-runner-store)
+ (package seuil-id)
+ (modules seuil_runner_store)
+ (libraries seuil_online_operator_internal))

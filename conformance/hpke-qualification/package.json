@@ -1,0 +1,10 @@
+{
+  "name": "seuil-hpke-qualification",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hpke/core": "1.8.0",
+    "@hpke/common": "1.9.0"
+  },
+  "overrides": { "@hpke/common": "1.9.0" }
+}

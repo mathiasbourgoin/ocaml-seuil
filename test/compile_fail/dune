@@ -1,0 +1,265 @@
+; Compile-fail fixtures run under `dune build @compile-fail`.
+;
+; A fixture is a consumer of the shipped library carrying exactly one
+; forbidden line, marked `(* forbidden: <identifier> *)`. Four rules per
+; fixture, in order: its positive control is derived (the same file with that
+; line removed), the control is compiled and must succeed, the fixture is
+; compiled expecting exit code 1 with the compiler's output captured to a
+; `.observed` file, and that file is judged: it must name the forbidden
+; identifier at the forbidden line. Assertions never match the compiler's
+; wording. The library is the one dune built, reached through its installed
+; interface, never a copy of its sources.
+
+; The reading half, exercised on its own by the suite.
+(library
+ (name seuil_compile_fail)
+ (modules fixture)
+ (libraries unix))
+
+; The driver the rules run. Exit codes: 0 compiled, 1 refused, 2 unusable.
+(executable
+ (name check_compile_fail)
+ (modules check_compile_fail)
+ (libraries seuil_compile_fail unix))
+
+; --- forge_authorized: the proof written down as its own representation ----
+
+(rule
+ (package seuil)
+ (alias compile-fail)
+ (targets forge_authorized_control.ml)
+ (action
+  (with-stdout-to
+   forge_authorized_control.ml
+   (run %{exe:check_compile_fail.exe} control %{dep:forge_authorized.ml}))))
+
+; The positive control must compile: a refusal of the fixture caused by any
+; line other than the forbidden one would fail here instead of passing there.
+(rule
+ (package seuil)
+ (alias compile-fail)
+ (action
+  (run
+   %{exe:check_compile_fail.exe}
+   compile
+   --compiler
+   %{ocamlc}
+   --against
+   %{lib:seuil:seuil.cmi}
+   %{dep:forge_authorized_control.ml})))
+
+; The fixture is expected to be refused: exit code 1, and only 1. Exit code 0
+; here means the fixture compiled — the guarantee it asserts is gone — and
+; dune fails the rule.
+(rule
+ (package seuil)
+ (alias compile-fail)
+ (targets forge_authorized.observed)
+ (action
+  (with-accepted-exit-codes
+   1
+   (with-stdout-to
+    forge_authorized.observed
+    (run
+     %{exe:check_compile_fail.exe}
+     compile
+     --compiler
+     %{ocamlc}
+     --against
+     %{lib:seuil:seuil.cmi}
+     %{dep:forge_authorized.ml})))))
+
+; And the refusal must be for the forbidden line: the captured output names
+; the marked identifier at that line.
+(rule
+ (package seuil)
+ (alias compile-fail)
+ (action
+  (run
+   %{exe:check_compile_fail.exe}
+   judge
+   %{dep:forge_authorized.ml}
+   %{dep:forge_authorized.observed})))
+
+; A second, independent compile-fail fixture suite covers two
+; more forbidden constructs (an unbound Reason constructor, an unbound Reason
+; module reference) alongside the forge_authorized fixture above.
+;
+; Each fixture here is a standalone consumer module put to the real compiler
+; in its own isolated invocation. Dune's `@all`/default alias sweeps in every
+; rule target declared anywhere in a directory regardless of whether the
+; rule also names another alias — there is no way to opt a target out of
+; that sweep — so the guarantee here is not "these targets are unreachable
+; from `dune build`" but a stronger one that holds despite the sweep: the
+; rule that runs `ocamlc` never fails, whatever `ocamlc` reports. It
+; redirects the compiler's stdout/stderr to `<fixture>.observed` and its
+; exit code to `<fixture>.exit_code`, both declared targets, and then always
+; exits 0 itself — so a fixture beginning to compile, or refusing to, never
+; turns into a build failure that `dune build` or `dune build @all` would
+; have to answer for.
+;
+; The judgment — did the fixture actually refuse, did its control actually
+; compile, does the captured output name the expected identifier and
+; location — happens in `check_refusal.sh`, run only by a rule attached to
+; the `compile-fail` alias and carrying no `(targets ...)` of its own. A
+; rule with no targets is not swept into `@all`, so this is the one place
+; that can fail, and it is reachable only through `compile-fail`, which the
+; `runtest` alias below depends on.
+;
+; The assertion `check_refusal.sh` makes is on content that names the
+; fixture's own offending identifier and its source location — never on the
+; compiler's full prose (the echoed source line and its caret underline),
+; which is unstable across compiler versions. `.expected` files carry only
+; the `File "...":` location line and the `Error: ...` line for that reason.
+;
+; Every fixture ships a paired positive control — the same module with only
+; the forbidden line replaced — which must compile. A control that fails to
+; compile means the fixture is broken for some unrelated reason (a stale
+; interface, a typo), not refused for the reason it claims.
+
+(rule
+ (package seuil)
+ (targets unbound_reason_module.observed unbound_reason_module.exit_code)
+ (deps
+  unbound_reason_module.ml
+  (glob_files ../../lib/.seuil.objs/byte/*.cmi))
+ (action
+  (system
+   "OCAML_COLOR=never %{bin:ocamlc} -c -I ../../lib/.seuil.objs/byte unbound_reason_module.ml > unbound_reason_module.observed 2>&1; echo $? > unbound_reason_module.exit_code; exit 0")))
+
+(rule
+ (package seuil)
+ (targets unbound_reason_module_control.exit_code)
+ (deps
+  unbound_reason_module_control.ml
+  (glob_files ../../lib/.seuil.objs/byte/*.cmi))
+ (action
+  (system
+   "OCAML_COLOR=never %{bin:ocamlc} -c -I ../../lib/.seuil.objs/byte unbound_reason_module_control.ml > /dev/null 2>&1; echo $? > unbound_reason_module_control.exit_code; exit 0")))
+
+(rule
+ (package seuil)
+ (alias compile-fail)
+ (deps
+  check_refusal.sh
+  unbound_reason_module.expected
+  unbound_reason_module.observed
+  unbound_reason_module.exit_code
+  unbound_reason_module_control.exit_code)
+ (action
+  (system "sh check_refusal.sh unbound_reason_module")))
+
+(rule
+ (package seuil)
+ (targets unbound_reason_constructor.observed unbound_reason_constructor.exit_code)
+ (deps
+  unbound_reason_constructor.ml
+  (glob_files ../../lib/.seuil.objs/byte/*.cmi))
+ (action
+  (system
+   "OCAML_COLOR=never %{bin:ocamlc} -c -I ../../lib/.seuil.objs/byte unbound_reason_constructor.ml > unbound_reason_constructor.observed 2>&1; echo $? > unbound_reason_constructor.exit_code; exit 0")))
+
+(rule
+ (package seuil)
+ (targets unbound_reason_constructor_control.exit_code)
+ (deps
+  unbound_reason_constructor_control.ml
+  (glob_files ../../lib/.seuil.objs/byte/*.cmi))
+ (action
+  (system
+   "OCAML_COLOR=never %{bin:ocamlc} -c -I ../../lib/.seuil.objs/byte unbound_reason_constructor_control.ml > /dev/null 2>&1; echo $? > unbound_reason_constructor_control.exit_code; exit 0")))
+
+(rule
+ (package seuil)
+ (alias compile-fail)
+ (deps
+  check_refusal.sh
+  unbound_reason_constructor.expected
+  unbound_reason_constructor.observed
+  unbound_reason_constructor.exit_code
+  unbound_reason_constructor_control.exit_code)
+ (action
+  (system "sh check_refusal.sh unbound_reason_constructor")))
+
+; The obligation matrix's own two referents are added to this same
+; alias rather than a parallel mechanism: [No_plaintext_secret] and
+; [Authorized_constructible_only_by_the_guard] are structural guarantees, and
+; a structural guarantee is proven here, by a fixture that fails to compile
+; against the shipped interface, exactly like the two above.
+
+(rule
+ (package seuil)
+ (targets token_digest_plaintext_exported.observed
+  token_digest_plaintext_exported.exit_code)
+ (deps
+  token_digest_plaintext_exported.ml
+  (glob_files ../../lib/.seuil.objs/byte/*.cmi))
+ (action
+  (system
+   "OCAML_COLOR=never %{bin:ocamlc} -c -I ../../lib/.seuil.objs/byte token_digest_plaintext_exported.ml > token_digest_plaintext_exported.observed 2>&1; echo $? > token_digest_plaintext_exported.exit_code; exit 0")))
+
+(rule
+ (package seuil)
+ (targets token_digest_plaintext_exported_control.exit_code)
+ (deps
+  token_digest_plaintext_exported_control.ml
+  (glob_files ../../lib/.seuil.objs/byte/*.cmi))
+ (action
+  (system
+   "OCAML_COLOR=never %{bin:ocamlc} -c -I ../../lib/.seuil.objs/byte token_digest_plaintext_exported_control.ml > /dev/null 2>&1; echo $? > token_digest_plaintext_exported_control.exit_code; exit 0")))
+
+(rule
+ (package seuil)
+ (alias compile-fail)
+ (deps
+  check_refusal.sh
+  token_digest_plaintext_exported.expected
+  token_digest_plaintext_exported.observed
+  token_digest_plaintext_exported.exit_code
+  token_digest_plaintext_exported_control.exit_code)
+ (action
+  (system "sh check_refusal.sh token_digest_plaintext_exported")))
+
+(rule
+ (package seuil)
+ (targets authorized_of_ids_exported.observed authorized_of_ids_exported.exit_code)
+ (deps
+  authorized_of_ids_exported.ml
+  (glob_files ../../lib/.seuil.objs/byte/*.cmi))
+ (action
+  (system
+   "OCAML_COLOR=never %{bin:ocamlc} -c -I ../../lib/.seuil.objs/byte authorized_of_ids_exported.ml > authorized_of_ids_exported.observed 2>&1; echo $? > authorized_of_ids_exported.exit_code; exit 0")))
+
+(rule
+ (package seuil)
+ (targets authorized_of_ids_exported_control.exit_code)
+ (deps
+  authorized_of_ids_exported_control.ml
+  (glob_files ../../lib/.seuil.objs/byte/*.cmi))
+ (action
+  (system
+   "OCAML_COLOR=never %{bin:ocamlc} -c -I ../../lib/.seuil.objs/byte authorized_of_ids_exported_control.ml > /dev/null 2>&1; echo $? > authorized_of_ids_exported_control.exit_code; exit 0")))
+
+(rule
+ (package seuil)
+ (alias compile-fail)
+ (deps
+  check_refusal.sh
+  authorized_of_ids_exported.expected
+  authorized_of_ids_exported.observed
+  authorized_of_ids_exported.exit_code
+  authorized_of_ids_exported_control.exit_code)
+ (action
+  (system "sh check_refusal.sh authorized_of_ids_exported")))
+
+; `dune runtest` reaches every fixture above without a separate command:
+; the `runtest` alias
+; in this directory depends on `compile-fail`, which every fixture rule
+; attaches to.
+(rule
+ (package seuil)
+ (alias runtest)
+ (deps
+  (alias compile-fail))
+ (action
+  (progn)))

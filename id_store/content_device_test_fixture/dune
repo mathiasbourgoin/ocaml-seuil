@@ -1,0 +1,35 @@
+(executable
+ (name recipient_fixture_cli)
+ (public_name seuil-id-test-recipient-fixture)
+ (package seuil-id-test-fixtures)
+ (modules recipient_fixture_cli)
+ (libraries
+  seuil_recipient_grant_fixture
+  seuil_id_store
+  seuil_content_device
+  base64
+  digestif
+  mtime
+  mtime.clock.os
+  yojson
+  unix))
+
+(library
+ (name seuil_membership_online_fixture)
+ (public_name seuil-id-test-fixtures.membership-online)
+ (wrapped false)
+ (modules membership_online_fixture)
+ (libraries
+  seuil_id_http
+  seuil_id_store
+  seuil-id.content-device-membership
+  seuil_content_device_store
+  base64
+  mirage-crypto-rng.unix
+  mtime
+  yojson
+  x509
+  cohttp-eio
+  uri
+  eio
+  unix))

@@ -1,0 +1,14 @@
+(library
+ (name seuil_content_device_lifecycle)
+ (public_name seuil-id.content-device-lifecycle)
+ (modules membership core)
+ (private_modules core)
+ (libraries
+  seuil_content_device
+  seuil_id_store
+  seuil
+  seuil_id_http
+  digestif
+  mirage-crypto-rng
+  mtime
+  unix))

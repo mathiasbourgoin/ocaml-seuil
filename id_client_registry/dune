@@ -1,0 +1,5 @@
+(library
+ (name seuil_id_client_registry)
+ (public_name seuil.id_client_registry)
+ (modules client_registry_v1)
+ (libraries seuil seuil_id_client unix))

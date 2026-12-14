@@ -1,0 +1,27 @@
+opam-version: "2.0"
+synopsis: "Optional OpenSSL HPKE Auth and PKCS#8 keyfile provider for Seuil"
+description: """
+An optional, separately installed OCaml binding to OpenSSL's RFC 9180 HPKE
+Auth mode. It provides opaque direction-specific contexts and does not add a
+dependency to Seuil's authorization library or implement a channel protocol.
+The separately linked keyfile sublibrary writes and loads standard unencrypted
+PKCS#8 DER through caller-owned descriptors without exposing private bytes to
+OCaml.
+"""
+maintainer: ["Seuil contributors <5654071+mathiasbourgoin@users.noreply.github.com>"]
+authors: ["Seuil contributors <5654071+mathiasbourgoin@users.noreply.github.com>"]
+license: "MIT"
+homepage: "https://github.com/mathiasbourgoin/ocaml-seuil"
+bug-reports: "https://github.com/mathiasbourgoin/ocaml-seuil/issues"
+dev-repo: "git+https://github.com/mathiasbourgoin/ocaml-seuil.git"
+depends: [
+  "ocaml" {>= "5.3.0" & < "5.4.0"}
+  "dune" {>= "3.24"}
+  "conf-openssl"
+  "conf-python-3" {with-test}
+]
+build: [
+  ["dune" "build" "-p" name "-j" jobs]
+  ["dune" "runtest" "--root" "." "--profile" "test" "-j" jobs] {with-test}
+  ["dune" "build" "-p" name "-j" jobs] {with-test}
+]

@@ -1,0 +1,94 @@
+; The seuil-id service's SQLite store: connection setup
+; and the versioned schema. Not part of the seuil library: Law #1 keeps engine
+; SQL out of lib/. This service implements the library's storage signatures,
+; links seuil, and starts processes through Spawn alone (unix).
+
+(library
+ (name seuil_id_store)
+ (public_name seuil-id.store)
+ (modules
+  connection
+  cli_output
+  device_authority_store
+  content_grant_location
+  schema
+  recovery_clock
+  bootstrap_state
+  local_db
+  private_local_file
+  private_profile_file
+  private_custody
+  checkpoint_store
+  single_use
+  adapters
+  refresh
+  issuance
+  local_recovery
+  local_bootstrap
+  local_replacement
+  local_passkey_add
+  local_session_logout
+  onboarding_core
+  local_onboarding
+  consumer_onboarding
+  recovery_transaction
+  revocation_transaction
+  runner_registration
+  runner_activation_ledger
+  runner_activation_schema
+  runner_lane_ledger
+  runner_issuance
+  runner_host_profile
+  local_enrolment
+  enrolment_transaction
+  passkey
+  session
+  webauthn
+  local_login
+  browser_login
+  browser_routes
+  browser_request
+  browser_session
+  prelogin
+  spawn)
+ (private_modules
+  enrolment_transaction
+  recovery_transaction
+  revocation_transaction
+  bootstrap_state
+  private_local_file
+  private_profile_file
+  private_custody
+  checkpoint_store
+  onboarding_core
+  runner_activation_ledger
+  runner_activation_schema
+  runner_lane_ledger)
+ (foreign_stubs
+  (language c)
+  (names private_custody_stubs))
+ (libraries
+  sqlite3
+  base64
+  yojson
+  seuil
+  seuil_id_client
+  seuil_content_device
+  seuil_id_client_registry
+  digestif
+  mtime
+  unix
+  mirage-crypto-rng
+  mirage-crypto-ec
+  mirage-crypto-rng.unix))
+
+; The admin command, the one way a schema migration runs and the host-local
+; revoke-all recovery operation. The service's own start checks the version
+; and never migrates.
+
+(executable
+ (name seuil_id_admin)
+ (public_name seuil-id-admin)
+ (package seuil-id)
+ (modules seuil_id_admin)
+ (libraries seuil_id_store mtime.clock.os))

@@ -1,0 +1,47 @@
+(test
+ (package seuil)
+ (name public_smoke)
+ (modules public_smoke)
+ (libraries seuil))
+
+(test
+ (package seuil)
+ (name security_regression)
+ (modules security_regression)
+ (libraries seuil))
+
+(test
+ (package seuil)
+ (name test_security_proofs)
+ (modules support signature compile_fixture signature_mutation security_proof_cases test_security_proofs)
+ (libraries alcotest unix seuil seuil_guard seuil_mutation))
+
+(test
+ (package seuil-id)
+ (name id_store_smoke)
+ (modules id_store_smoke)
+ (libraries seuil_id_store))
+
+(test
+ (package seuil-id)
+ (name id_cli_output)
+ (modules id_cli_output)
+ (libraries seuil_id_store unix))
+
+(test
+ (package seuil)
+ (name token_vector_test)
+ (modules token_vector_test)
+ (libraries seuil_id_client digestif)
+ (deps
+  ../conformance/token-v1-vectors.txt
+  ../conformance/token-v1-manifest.txt
+  ../conformance/ed25519-rfc8032-vectors.txt
+  ../docs/token-v1.md
+  ../docs/key-set-v1.md))
+
+(test
+ (package seuil)
+ (name key_set_smoke)
+ (modules key_set_smoke)
+ (libraries seuil_id_client unix))

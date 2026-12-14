@@ -1,0 +1,29 @@
+opam-version: "2.0"
+synopsis: "Storage conformance kits for seuil's storage signatures"
+description: """
+The credential, challenge, redemption and enrolment-grant storage conformance
+kits seuil's own in-memory reference passes, as an installable test library:
+a consumer links seuil-conformance and runs the kits, rollback and
+separate-connection race cases included, against its own storage adapters.
+A package of its own so that seuil itself carries no test framework.
+"""
+maintainer: ["Seuil contributors <5654071+mathiasbourgoin@users.noreply.github.com>"]
+authors: ["Seuil contributors <5654071+mathiasbourgoin@users.noreply.github.com>"]
+license: "MIT"
+homepage: "https://github.com/mathiasbourgoin/ocaml-seuil"
+bug-reports: "https://github.com/mathiasbourgoin/ocaml-seuil/issues"
+dev-repo: "git+https://github.com/mathiasbourgoin/ocaml-seuil.git"
+
+# alcotest is a dependency proper here, not with-test: the kits report
+# through it, and a consumer links them only from its own test suite.
+depends: [
+  "ocaml" {>= "5.3.0" & < "5.4.0"}
+  "dune" {>= "3.24"}
+  "seuil" {= version}
+  "alcotest" {>= "1.7.0"}
+]
+
+build: [
+  ["dune" "build" "-p" name "-j" jobs]
+  ["dune" "runtest" "-p" name "-j" jobs] {with-test}
+]

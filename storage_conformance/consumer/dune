@@ -1,0 +1,9 @@
+; A consumer outside seuil's test directory links the kits by
+; their installed name only and runs them against storage of its own —
+; the shape a consumer's real SQLite adapters take, minus the engine.
+
+(test
+ (name consumer_conformance)
+ (package seuil-conformance)
+ (modules consumer_store consumer_conformance)
+ (libraries seuil seuil-conformance alcotest))
