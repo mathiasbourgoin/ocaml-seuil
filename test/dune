@@ -20,7 +20,7 @@
  (package seuil-id)
  (name id_store_smoke)
  (modules id_store_smoke)
- (libraries seuil_id_store))
+ (libraries seuil seuil_id_store digestif))
 
 (test
  (package seuil-id)

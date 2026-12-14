@@ -788,6 +788,9 @@ type token_digest = Digestif.SHA256.t
 
 let hash_token secret = Digestif.SHA256.digest_string secret
 
+let token_digest_bytes digest =
+  Bytes.of_string (Digestif.SHA256.to_raw_string digest)
+
 (* The library's own verification of a presented secret's digest against a
    stored one — digestif's constant-time equality over the whole digest, the
    same comparison the password path makes with a bare hash in place of a

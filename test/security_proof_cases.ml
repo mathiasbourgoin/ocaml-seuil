@@ -1150,6 +1150,7 @@ let test_the_driven_removal_is_applied_and_killed () =
   Alcotest.(check (list string))
     "the driven removals this suite applies, and no name with nothing behind it"
     [
+      "token-digest-serialization-corrupted";
       "password-callback-barrier-removed";
       "bearer-callback-barrier-removed";
       "guard-description-barrier-removed";

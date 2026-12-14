@@ -5,8 +5,7 @@ open Connection
 let ( let* ) = Result.bind
 
 let digest_bytes digest =
-  let marshalled = Marshal.to_string digest [ Marshal.No_sharing ] in
-  String.sub marshalled (String.length marshalled - 32) 32
+  Bytes.to_string (Seuil.token_digest_bytes digest)
 
 let flatten = function Ok result -> result | Error e -> Error e
 
