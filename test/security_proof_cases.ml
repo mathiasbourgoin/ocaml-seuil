@@ -1199,6 +1199,7 @@ let test_the_driven_removal_is_applied_and_killed () =
       "registration-consumes-after-user-presence";
       "registration-unsupported-algorithm-accepted";
       "ssh-keygen-resolved-on-path";
+      "ssh-dss-key-admitted";
       "hash-password-iteration-floor-removed";
       "hash-password-empty-salt-accepted";
       "legacy-record-derivation-padding-removed";

@@ -26,6 +26,9 @@ custody, backups and consumer authorization policy belong to its operator.
 The channel provider supplies cryptographic operations and does not establish
 an end-to-end protocol on its own.
 
+For vulnerability reports, use the [security policy](SECURITY.md) and its
+private reporting channel.
+
 ## Pin from a clone
 
 The packages are distributed from this Git repository; they are not published
@@ -36,9 +39,8 @@ git clone https://github.com/mathiasbourgoin/ocaml-seuil.git
 cd ocaml-seuil
 opam switch create . ocaml-base-compiler.5.3.0 --no-install
 opam pin add seuil .
-opam pin add seuil-id .
-# Optional, for storage adapter tests:
 opam pin add seuil-conformance .
+opam pin add seuil-id .
 # Optional, for downstream test fixtures:
 opam pin add seuil-id-test-fixtures .
 # Optional, for the OpenSSL provider:
@@ -62,6 +64,17 @@ opam pin add seuil-channel-crypto \
   --subpath=channel_crypto
 ```
 
+To keep a reproducible release instead of following `main`, pin the tag:
+
+```sh
+opam pin add seuil.0.1.0 git+https://github.com/mathiasbourgoin/ocaml-seuil.git#v0.1.0
+opam pin add seuil-id.0.1.0 git+https://github.com/mathiasbourgoin/ocaml-seuil.git#v0.1.0
+```
+
+The opam files live in this Git repository; the packages are not published to
+the central opam repository. [Changes between releases](CHANGELOG.md) are
+listed here.
+
 ## Build and test
 
 ```sh
@@ -77,9 +90,9 @@ opam exec -- dune runtest --root . --profile test
 
 The root and `channel_crypto/` are separate Dune projects. CI builds and tests
 both on GitHub hosted runners. The tests cover the core authorization library,
-storage conformance, schema migration, token vectors and basic key-set loading.
-The loopback HTTP service needs
-separate integration testing before deployment.
+SQLite storage conformance, schema migration, single-use state, token vectors,
+basic key-set loading and the loopback HTTP boundary. Deployment still requires
+integration testing with the intended browser, authenticator and HTTPS ingress.
 
 The source is available under the [MIT license](LICENSE). The core security
 contract is recorded in [security rules](docs/security-rules.md). For every

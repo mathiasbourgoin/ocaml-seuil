@@ -1,7 +1,8 @@
 # Security rules
 
 These rules govern the `seuil` library. Its test and mutation suites check the
-library's implementation and public interface against them.
+library's implementation and public interface against them. Source comments
+that cite "Law #N" refer to the numbered rule N below.
 
 1. The core library opens no network listener and supplies no database schema.
    Applications implement its storage signatures.
