@@ -34,8 +34,9 @@ let with_database f =
       f path)
 
 let with_private_database f =
-  let home = (Unix.getpwuid (Unix.geteuid ())).Unix.pw_dir in
-  let parent = Filename.temp_file ~temp_dir:home "seuil-id-private-" "" in
+  let source_root = Option.value ~default:(Sys.getcwd ())
+    (Sys.getenv_opt "DUNE_SOURCEROOT") in
+  let parent = Filename.temp_file ~temp_dir:source_root "s" "" in
   Sys.remove parent;
   Unix.mkdir parent 0o700;
   let path = Filename.concat parent "id.sqlite3" in
@@ -45,6 +46,9 @@ let with_private_database f =
       let old_umask = Unix.umask 0o077 in
       Fun.protect ~finally:(fun () -> ignore (Unix.umask old_umask))
         (fun () -> migrate path);
+      (match Seuil_id_store.Local_db.validate_existing ~path with
+       | Ok _ -> ()
+       | Error error -> fail (Seuil_id_store.Local_db.error_message error ^ ": " ^ path));
       f path)
 
 let seed_replacement database =
@@ -210,7 +214,11 @@ let with_server ?(mode = []) executable database f =
        with Unix.Unix_error (Unix.ECHILD, _, _) -> ());
       recorded_journal := read_journal journal;
       Sys.remove journal)
-    (fun () -> wait_ready port pid; f port)
+    (fun () ->
+      (try wait_ready port pid
+       with Failure message ->
+         fail (message ^ " [" ^ database ^ "]: " ^ read_journal journal));
+      f port)
   in
   let lines = String.split_on_char '\n' !recorded_journal in
   expect ("ready journal: " ^ !recorded_journal)
@@ -325,7 +333,7 @@ let () =
            (request port ~method_:"POST" "/session/context"));
       expect "onboarding not enabled by passkey-add"
         (String.starts_with ~prefix:"HTTP/1.1 404" (request port "/onboarding")));
-    let socket = Filename.concat (Filename.dirname database) "replacement.sock" in
+    let socket = Filename.concat (Filename.dirname database) "r" in
     let uid = string_of_int (Unix.geteuid ()) in
     let other_uid = string_of_int (Unix.geteuid () + 1) in
     seed_replacement database;
