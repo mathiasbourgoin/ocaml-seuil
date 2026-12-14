@@ -38,7 +38,7 @@
  (package seuil-id)
  (name id_http_loopback)
  (modules id_http_loopback)
- (libraries seuil_id_store unix)
+ (libraries seuil_id_store unix yojson)
  (action (run %{test} %{exe:../id_http/seuil_id_loopback.exe})))
 
 (test

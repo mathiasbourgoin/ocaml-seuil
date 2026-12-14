@@ -91,8 +91,11 @@ opam exec -- dune runtest --root . --profile test
 The root and `channel_crypto/` are separate Dune projects. CI builds and tests
 both on GitHub hosted runners. The tests cover the core authorization library,
 SQLite storage conformance, schema migration, single-use state, token vectors,
-basic key-set loading and the loopback HTTP boundary. Deployment still requires
-integration testing with the intended browser, authenticator and HTTPS ingress.
+basic key-set loading and the loopback HTTP boundary. The HTTP tests launch the
+default, enrolment, onboarding, passkey-add and replacement-socket profiles on
+synthetic databases; the runner profile is checked for refusal with missing
+custody files. Deployment still requires integration testing with the intended
+browser, authenticator and HTTPS ingress.
 
 The source is available under the [MIT license](LICENSE). The core security
 contract is recorded in [security rules](docs/security-rules.md). For every
