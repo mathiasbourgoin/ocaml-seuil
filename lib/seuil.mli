@@ -894,8 +894,9 @@ val bearer_authenticate :
     from a miss. This call never writes: reclaiming expired
     storage is {!CREDENTIAL_STORAGE.delete_expired}'s own, separate,
     explicitly consumer-triggered operation, never a side effect of
-    verification. Total: every branch returns, none raises,
-    asserts, or [failwith]s (Law #5). *)
+    verification. Exceptions from [now] or the storage probe are converted to
+    [Error Denied]. Total: every branch returns, none raises, asserts, or
+    [failwith]s (Law #5). *)
 
 type consumed = Consumed | Not_consumed
 (** The result of a single-use challenge consumption attempt.
@@ -2707,11 +2708,9 @@ module Guard (S : SUBJECT) (R : RESOURCE) () : sig
       exception barrier: whatever
       it returns, [Ok] or [Error Storage_unavailable], is honoured, and
       whatever exception it raises instead is caught there and denied exactly
-      as a [Storage_unavailable] would be. Nothing here catches an exception
-      raised by [S] or [R]'s own functions — those are the caller's pure
-      description of the subject and the resource, not its storage, and an
-      exception out of one of them still travels out of {!val:decide}
-      unchanged.
+      as a [Storage_unavailable] would be. The outer decision barrier also
+      converts exceptions raised by [S] or [R]'s subject and resource
+      descriptions to [Error Denied].
 
       There is deliberately no exported way to ask any part of that question
       on its own: no role check, no eligibility check, nothing returning a
