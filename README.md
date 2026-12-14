@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/seuil-logo-on-dark.png">
+  <img src="assets/brand/seuil-logo-on-light.png" alt="Seuil logo" width="360">
+</picture>
+
 # Seuil
 
 Seuil is an OCaml identity and authorization library. Its core package has no
