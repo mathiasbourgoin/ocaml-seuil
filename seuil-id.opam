@@ -46,5 +46,5 @@ depends: [
 
 build: [
   ["dune" "build" "-p" name "-j" jobs]
-  ["dune" "runtest" "-p" name "-j" jobs] {with-test}
+  ["env" "SEUIL_ID_SKIP_PRIVATE_PROFILE=opam-sandbox" "dune" "runtest" "-p" name "-j" jobs] {with-test}
 ]
