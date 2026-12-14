@@ -43,6 +43,17 @@ end
 
 module FailingGuard = Seuil.Guard (FailingSubject) (FailingResource) ()
 
+let password_failure = ref ""
+module PasswordCredentials = struct
+  type subject = string
+  let lookup _ = if !password_failure = "lookup" then raise Exit else None
+end
+module Password = Seuil.Password (PasswordCredentials)
+
+let password_denied = function
+  | Error { Seuil.denied = Seuil.Denied; retry_after = 1. } -> true
+  | _ -> false
+
 let expect label value = if not value then failwith label
 let denied = function Error Seuil.Denied -> true | Ok _ -> false
 
@@ -92,6 +103,25 @@ end
 module Challenge = Seuil.Challenge (Binding) (Challenges)
 
 let () =
+  let parameters = Result.get_ok (Seuil.parameters ()) in
+  let password_attempt guard =
+    Password.authenticate guard ~identifier:"alice" ~attempt_key:"alice"
+      ~password:"incorrect" in
+  let clock_guard = Result.get_ok
+      (Password.create ~now:(fun () -> raise Exit) parameters) in
+  expect "raising password clock denies"
+    (password_denied (password_attempt clock_guard));
+  let audit_guard = Result.get_ok
+      (Password.create ~audit:(fun _ -> raise Exit) ~now:(fun () -> infinity)
+         parameters) in
+  expect "raising password audit denies"
+    (password_denied (password_attempt audit_guard));
+  let lookup_guard = Result.get_ok
+      (Password.create ~now:(fun () -> 1.) parameters) in
+  password_failure := "lookup";
+  expect "raising password lookup denies"
+    (password_denied (password_attempt lookup_guard));
+  password_failure := "";
   expect "classified valid request" (Result.is_ok (guard_case ()));
   expect "unclassified resource" (denied (guard_case ~required:None ()));
   expect "missing role" (denied (guard_case ~container_role:None ()));
