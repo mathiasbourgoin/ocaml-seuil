@@ -701,17 +701,21 @@ type token_digest
     of any other shape and no route from a raw [string], so a value of this
     type can never be a plaintext secret and a storage implementation
     receiving one can never have been handed, or have reconstructed, the
-    secret it was derived from (Law #6). Both halves are checked rather than
-    claimed: a compile-fail fixture against a real compiler, paired with a
-    control that compiles, and a signature mutation that adds a route from
-    this type back to a [string] and watches the check that holds on the
-    shipped interface fail on the mutated one. *)
+    secret it was derived from (Law #6). {!val:token_digest_bytes} exposes only
+    the derived hash bytes for storage. The constructor boundary is checked
+    by a compile-fail fixture against a real compiler; a signature mutation
+    that adds a plaintext-string accessor is rejected by the interface check. *)
 
 val hash_token : string -> token_digest
 (** [hash_token secret] is the digest {!CREDENTIAL_STORAGE.lookup} is keyed on
     and {!val:token_matches} verifies against — [digestif]'s SHA-256 over the
     raw secret (Law #2), never a hand-written one. This is the only route by
     which a value of {!type:token_digest} comes to exist. *)
+
+val token_digest_bytes : token_digest -> bytes
+(** [token_digest_bytes digest] returns a fresh 32-byte copy of the raw SHA-256
+    hash for a storage key. It uses [digestif]'s explicit raw serialization;
+    the submitted plaintext is never retained in {!type:token_digest}. *)
 
 val token_matches : token_digest -> token_digest -> bool
 (** [token_matches presented stored] is whether a freshly hashed presented

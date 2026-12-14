@@ -18,10 +18,9 @@
 
 val digest_bytes : Seuil.token_digest -> string
 (** [digest_bytes d] is the 32 bytes of [d], the raw SHA-256 of the secret
-    {!Seuil.hash_token} hashed, which a row is keyed on. seuil gives a
-    digest no accessor, so these are read off [d]'s marshalled form: the
-    last 32 bytes of it. Never unmarshalled — nothing here builds a digest
-    from bytes. *)
+    {!Seuil.hash_token} hashed, which a row is keyed on. The bytes come from
+    {!Seuil.token_digest_bytes}'s explicit [digestif] serialization; no
+    marshalled representation or plaintext secret is stored. *)
 
 module Credentials : sig
   val storage :

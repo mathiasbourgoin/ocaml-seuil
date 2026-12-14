@@ -374,6 +374,13 @@ let token_digest_plaintext_exported =
         {
           file = implementation_path;
           find =
+            "let token_digest_bytes digest =\n  Bytes.of_string (Digestif.SHA256.to_raw_string digest)\n";
+          replace =
+            "let token_digest_bytes digest =\n  Bytes.of_string (Digestif.SHA256.to_raw_string digest.digest)\n";
+        };
+        {
+          file = implementation_path;
+          find =
             "let token_matches presented stored = Digestif.SHA256.equal presented \
              stored\n";
           replace =
@@ -3460,8 +3467,32 @@ let () =
 |ocaml};
   }
 
+let token_digest_serialization_corrupted =
+  {
+    removal = "token-digest-serialization-corrupted";
+    guarantee = None;
+    removes =
+      [
+        { file = implementation_path;
+          find =
+            "let token_digest_bytes digest =\n  Bytes.of_string (Digestif.SHA256.to_raw_string digest)\n";
+          replace =
+            "let token_digest_bytes _ = Bytes.make 32 '\\000'\n" };
+      ];
+    drives =
+      {ocaml|
+let () =
+  let raw = Bytes.to_string (Seuil.token_digest_bytes (Seuil.hash_token "abc")) in
+  if String.length raw = 32 &&
+     Digestif.SHA256.to_hex (Digestif.SHA256.of_raw_string raw) =
+       "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  then exit 0 else exit 1
+|ocaml};
+  }
+
 let driven =
   [
+    token_digest_serialization_corrupted;
     password_callback_barrier_removed;
     bearer_callback_barrier_removed;
     guard_description_barrier_removed;
