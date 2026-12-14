@@ -1312,7 +1312,7 @@ let contains_invalid_principal_character s = String.exists invalid_principal_cha
    for the same corrupted-entry threat model. *)
 let known_ssh_key_types =
   [
-    "ssh-rsa"; "ssh-dss"; "ssh-ed25519"; "ecdsa-sha2-nistp256"; "ecdsa-sha2-nistp384";
+    "ssh-rsa"; "ssh-ed25519"; "ecdsa-sha2-nistp256"; "ecdsa-sha2-nistp384";
     "ecdsa-sha2-nistp521";
   ]
 

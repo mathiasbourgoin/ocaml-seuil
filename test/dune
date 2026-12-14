@@ -24,6 +24,25 @@
 
 (test
  (package seuil-id)
+ (name id_store_conformance)
+ (modules id_store_conformance)
+ (libraries alcotest seuil seuil-conformance seuil_id_store unix))
+
+(test
+ (package seuil-id)
+ (name id_store_invariants)
+ (modules id_store_invariants)
+ (libraries alcotest seuil_id_store unix))
+
+(test
+ (package seuil-id)
+ (name id_http_loopback)
+ (modules id_http_loopback)
+ (libraries seuil_id_store unix)
+ (action (run %{test} %{exe:../id_http/seuil_id_loopback.exe})))
+
+(test
+ (package seuil-id)
  (name id_cli_output)
  (modules id_cli_output)
  (libraries seuil_id_store unix))

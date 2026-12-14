@@ -1189,7 +1189,8 @@ val ssh_verify_signature :
     [active_public_keys] is the caller's already-filtered active set — one
     OpenSSH public-key line per entry — never the full registered set: a
     revoked key is simply never a member of it, so this function carries no
-    separate notion of "revoked" at all. A set larger than {!val:ssh_active_key_cap}
+    separate notion of "revoked" at all. Legacy [ssh-dss] keys are refused
+    before the external verifier runs. A set larger than {!val:ssh_active_key_cap}
     is refused before anything else — the same fail-closed refusal an empty
     set gets — rather than silently truncated to the first ten entries: this
     is what keeps a corrupted or over-cap storage answer from ever driving

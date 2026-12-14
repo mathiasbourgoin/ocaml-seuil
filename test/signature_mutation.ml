@@ -2421,6 +2421,59 @@ let ssh_keygen_path_resolved_on_path =
     drives = ssh_keygen_path_lookup_driver;
   }
 
+(* A DSA key must be refused before an external verifier is started. The
+   verifier is a recording shim so adding DSA to the accepted type list is
+   an observable, compiling removal even though the shim itself denies. *)
+let ssh_dss_driver =
+  {ocaml|
+let dir =
+  let d = Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "seuil-dsa-driver-%d" (Unix.getpid ())) in
+  Unix.mkdir d 0o700;
+  d
+
+let marker = Filename.concat dir "ran"
+let verifier = Filename.concat dir "ssh-keygen"
+
+let () =
+  let oc = open_out_bin verifier in
+  output_string oc (Printf.sprintf "#!/bin/sh\ntouch '%s'\nexit 1\n" marker);
+  close_out oc;
+  Unix.chmod verifier 0o755
+
+let denied =
+  match
+    Seuil.ssh_verify_signature ~ssh_keygen:verifier ~namespace:"seuil-test"
+      ~principal:"alice" ~active_public_keys:[ "ssh-dss AAAAdriver" ]
+      ~signed_data:"data" ~signature:"signature"
+  with
+  | Error Seuil.Denied -> true
+  | Ok () -> false
+
+let ran = Sys.file_exists marker
+
+let () =
+  (try Unix.unlink marker with Unix.Unix_error _ -> ());
+  (try Unix.unlink verifier with Unix.Unix_error _ -> ());
+  (try Unix.rmdir dir with Unix.Unix_error _ -> ());
+  if denied && not ran then exit 0 else exit 1
+|ocaml}
+
+let ssh_dss_key_admitted =
+  {
+    removal = "ssh-dss-key-admitted";
+    guarantee = None;
+    removes =
+      [
+        {
+          file = implementation_path;
+          find = "    \"ssh-rsa\"; \"ssh-ed25519\"; \"ecdsa-sha2-nistp256\"; \"ecdsa-sha2-nistp384\";\n";
+          replace = "    \"ssh-rsa\"; \"ssh-dss\"; \"ssh-ed25519\"; \"ecdsa-sha2-nistp256\"; \"ecdsa-sha2-nistp384\";\n";
+        };
+      ];
+    drives = ssh_dss_driver;
+  }
+
 (* [hash_password] handed a below-floor count and an empty salt,
    each on its own; both must be refused with an [Error]. *)
 let hash_password_floor_driver =
@@ -3343,6 +3396,7 @@ let driven =
     registration_consumes_after_user_presence;
     registration_unsupported_algorithm_accepted;
     ssh_keygen_path_resolved_on_path;
+    ssh_dss_key_admitted;
     hash_password_floor_removed;
     hash_password_empty_salt_accepted;
     derivation_padding_removed;
