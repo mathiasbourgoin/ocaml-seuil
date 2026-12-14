@@ -766,6 +766,7 @@ module Password (C : CREDENTIALS) = struct
       refuse t Reason.Unknown_subject
 
   let authenticate t ~identifier ~attempt_key ~password =
+    try
     let now = t.now () in
     (* a clock reading that is not a finite instant is a lockout,
        decided here and never handed to a consumer-supplied counter store. *)
@@ -775,6 +776,7 @@ module Password (C : CREDENTIALS) = struct
       if reserved t ~attempt_key ~now then attempt t ~identifier ~attempt_key ~password
       else refuse t Reason.Locked_out
     end
+    with _ -> refusal_of_cause ~cool_down:t.parameters.cool_down Reason.Locked_out
 end
 
 type storage_error = Storage_unavailable

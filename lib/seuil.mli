@@ -585,10 +585,10 @@ module Password (C : CREDENTIALS) : sig
       the store is handed on every call. The library does not choose one: a
       wall clock is the consumer's, and a test's is a value it moves by hand.
 
-      As with {!Guard.decide}, an exception out of [audit], [now] or
-      {!CREDENTIALS.lookup} travels out unchanged. Nothing here raises
-      (Law #5) and nothing here catches: a guard that swallowed a consumer's
-      failure would be answering a question it never managed to evaluate. *)
+      As with {!Guard.decide}, failures from [audit], [now] or
+      {!CREDENTIALS.lookup} are refused by {!Password.authenticate}'s outer
+      exception barrier. Its fallback reports the configured cool-down without
+      invoking the failing audit callback again (Law #5). *)
 
   val authenticate :
     t ->

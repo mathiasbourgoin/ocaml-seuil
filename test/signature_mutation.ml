@@ -3349,9 +3349,40 @@ let registration_digest_recheck_removed =
     drives = registration_driver;
   }
 
-(* A storage or description callback may fail while an authorization decision
-   is in progress. Both removals compile, and their drivers require a typed
+(* A storage or description callback may fail while an authentication or
+   authorization decision is in progress. These removals compile, and their drivers require a typed
    denial rather than an escaping exception. *)
+let password_callback_barrier_removed =
+  {
+    removal = "password-callback-barrier-removed";
+    guarantee = None;
+    removes =
+      [
+        { file = implementation_path;
+          find = "  let authenticate t ~identifier ~attempt_key ~password =\n    try\n";
+          replace = "  let authenticate t ~identifier ~attempt_key ~password =\n" };
+        { file = implementation_path;
+          find =
+            "    end\n    with _ -> refusal_of_cause ~cool_down:t.parameters.cool_down Reason.Locked_out\nend\n\ntype storage_error";
+          replace = "    end\nend\n\ntype storage_error" };
+      ];
+    drives =
+      {ocaml|
+module Store = struct
+  type subject = string
+  let lookup _ = raise Exit
+end
+module P = Seuil.Password (Store)
+let denied f = match f () with Error { Seuil.denied = Seuil.Denied; _ } -> true
+  | _ -> false | exception _ -> false
+let () =
+  let parameters = Result.get_ok (Seuil.parameters ()) in
+  let guard = Result.get_ok (P.create ~now:(fun () -> raise Exit) parameters) in
+  if denied (fun () -> P.authenticate guard ~identifier:"alice"
+       ~attempt_key:"alice" ~password:"bad") then exit 0 else exit 1
+|ocaml};
+  }
+
 let bearer_callback_barrier_removed =
   {
     removal = "bearer-callback-barrier-removed";
@@ -3431,6 +3462,7 @@ let () =
 
 let driven =
   [
+    password_callback_barrier_removed;
     bearer_callback_barrier_removed;
     guard_description_barrier_removed;
     flag_short_circuits_the_decision;
