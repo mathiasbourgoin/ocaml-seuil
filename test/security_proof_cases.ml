@@ -967,13 +967,9 @@ let () =
 
 (* The interface says the entry point answers with a [result] and never with
    an exception of its own, naming the five constructs it rules out (Law #5).
-   It deliberately does not say the entry point is total: [request.roles] and
-   the functions [S] and [R] supply are the caller's, they are evaluated
-   during the decision, and an exception out of one of them travels out of
-   [decide]. A claim about those closures would be a claim no check here
-   could make, which is the defect Law #8 names; what this repository can
-   answer for is its own source, and that is what the .mli claims and what is
-   checked below.
+   Consumer callbacks are also covered by a decision-level exception barrier.
+   The driven removals exercise that guarantee by deleting the barrier and
+   running callbacks which fail.
 
    A sentence cannot fail a build, so both library files are read for those
    five words — outside comments, where they mean what they say — and the day
@@ -1154,6 +1150,8 @@ let test_the_driven_removal_is_applied_and_killed () =
   Alcotest.(check (list string))
     "the driven removals this suite applies, and no name with nothing behind it"
     [
+      "bearer-callback-barrier-removed";
+      "guard-description-barrier-removed";
       "administrative-flag-short-circuits-the-decision";
       "unclassified-resource-authorized-by-default";
       "unknown-identifier-returns-early";

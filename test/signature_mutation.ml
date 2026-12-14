@@ -3349,8 +3349,90 @@ let registration_digest_recheck_removed =
     drives = registration_driver;
   }
 
+(* A storage or description callback may fail while an authorization decision
+   is in progress. Both removals compile, and their drivers require a typed
+   denial rather than an escaping exception. *)
+let bearer_callback_barrier_removed =
+  {
+    removal = "bearer-callback-barrier-removed";
+    guarantee = None;
+    removes =
+      [
+        { file = implementation_path;
+          find =
+            "    (store : (module CREDENTIAL_STORAGE with type subject = subject)) ~now token =\n  try\n";
+          replace =
+            "    (store : (module CREDENTIAL_STORAGE with type subject = subject)) ~now token =\n" };
+        { file = implementation_path;
+          find = "  | _ -> Error Denied\n  with _ -> Error Denied\n\ntype consumed";
+          replace = "  | _ -> Error Denied\n\ntype consumed" };
+      ];
+    drives =
+      {ocaml|
+module Store = struct
+  type subject = string
+  type credential_ref = int
+  let lookup _ = raise Exit
+  let revoke_credential _ _ = Error Seuil.Not_found
+  let delete_expired ~before:_ = Ok 0
+end
+let denied f = match f () with Error Seuil.Denied -> true | _ -> false | exception _ -> false
+let () =
+  if denied (fun () -> Seuil.bearer_authenticate (module Store)
+       ~now:(fun () -> 1.) "token") &&
+     denied (fun () -> Seuil.bearer_authenticate (module Store)
+       ~now:(fun () -> raise Exit) "token")
+  then exit 0 else exit 1
+|ocaml};
+  }
+
+let guard_description_barrier_removed =
+  {
+    removal = "guard-description-barrier-removed";
+    guarantee = None;
+    removes =
+      [
+        { file = implementation_path;
+          find = "  let decide ~now request =\n    try\n";
+          replace = "  let decide ~now request =\n" };
+        { file = implementation_path;
+          find = "        | Ok false -> decide_by_role request)\n    with _ -> Error Denied\n\n  let subject_id proof";
+          replace = "        | Ok false -> decide_by_role request)\n\n  let subject_id proof" };
+      ];
+    drives =
+      {ocaml|
+module Subject = struct
+  type t = string
+  type id = string
+  let id _ = raise Exit
+  let is_global_administrator _ = false
+end
+module Resource = struct
+  type t = string
+  type id = string
+  type container_id = string
+  type role = int
+  let id x = x
+  let container x = x
+  let compare_role = Int.compare
+  let administrative_role = 2
+  let required_role _ = Some 1
+end
+module G = Seuil.Guard (Subject) (Resource) ()
+let denied f = match f () with Error Seuil.Denied -> true | _ -> false | exception _ -> false
+let () =
+  let request = G.{ subject = "alice"; resource = "doc";
+    roles = (fun _ _ -> Some 1); resource_role = (fun _ _ -> None);
+    eligible = (fun _ _ -> Ok (Some Seuil.{ from = 0.; until = 10. }));
+    excluded = (fun _ _ -> Ok false) } in
+  if denied (fun () -> G.decide ~now:1. request) then exit 0 else exit 1
+|ocaml};
+  }
+
 let driven =
   [
+    bearer_callback_barrier_removed;
+    guard_description_barrier_removed;
     flag_short_circuits_the_decision;
     unclassified_resource_authorized_by_default;
     unknown_identifier_returns_early;

@@ -872,6 +872,7 @@ let dummy_status = Inactive
    expired" or "not revoked". *)
 let bearer_authenticate (type subject)
     (store : (module CREDENTIAL_STORAGE with type subject = subject)) ~now token =
+  try
   let module Store = (val store) in
   let now = now () in
   let presented = hash_token token in
@@ -886,6 +887,7 @@ let bearer_authenticate (type subject)
   match found with
   | Some subject when digest_ok && time_ok && status_ok -> Ok subject
   | _ -> Error Denied
+  with _ -> Error Denied
 
 type consumed = Consumed | Not_consumed
 
@@ -2559,6 +2561,7 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
      cause it stands in for would: a storage outage denies rather than
      errors, and never produces an [authorized] value. *)
   let decide ~now request =
+    try
     match temporal_eligible request with
     | Error Storage_unavailable -> Error Denied
     | Ok None -> Error (denial Reason.Ineligible_grant)
@@ -2569,6 +2572,7 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
         | Error Storage_unavailable -> Error Denied
         | Ok true -> Error (denial Reason.Excluded_subject)
         | Ok false -> decide_by_role request)
+    with _ -> Error Denied
 
   let subject_id proof = proof.granted_to
   let resource_id proof = proof.granted_on

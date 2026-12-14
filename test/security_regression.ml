@@ -19,6 +19,30 @@ end
 
 module Guard = Seuil.Guard (Subject) (Resource) ()
 
+let callback_failure = ref ""
+let fail_on name = if !callback_failure = name then raise Exit
+
+module FailingSubject = struct
+  type t = string
+  type id = string
+  let id x = fail_on "subject id"; x
+  let is_global_administrator _ = fail_on "administrator"; false
+end
+
+module FailingResource = struct
+  type t = Resource.t
+  type id = string
+  type container_id = string
+  type role = int
+  let id r = fail_on "resource id"; Resource.id r
+  let container r = fail_on "container"; Resource.container r
+  let compare_role a b = fail_on "role comparison"; Int.compare a b
+  let administrative_role = 10
+  let required_role r = fail_on "required role"; Resource.required_role r
+end
+
+module FailingGuard = Seuil.Guard (FailingSubject) (FailingResource) ()
+
 let expect label value = if not value then failwith label
 let denied = function Error Seuil.Denied -> true | Ok _ -> false
 
@@ -91,6 +115,30 @@ let () =
   expect "revoked row still present" (denied (authenticate "test-token"));
   Credentials.row := None;
   expect "absent token" (denied (authenticate "test-token"));
+  expect "raising clock denies bearer token"
+    (denied (Seuil.bearer_authenticate (module Credentials)
+               ~now:(fun () -> raise Exit) "test-token"));
+  let module FailingCredentials = struct
+    include Credentials
+    let lookup _ = raise Exit
+  end in
+  expect "raising store denies bearer token"
+    (denied (Seuil.bearer_authenticate (module FailingCredentials)
+               ~now:(fun () -> 50.) "test-token"));
+  let request = FailingGuard.{ subject = "alice";
+    resource = Resource.{ id = "document"; required = Some 5 };
+    roles = (fun _ _ -> Some 5);
+    resource_role = (fun _ _ -> None);
+    eligible = (fun _ _ -> Ok (Some Seuil.{ from = 0.; until = 100. }));
+    excluded = (fun _ _ -> Ok false) } in
+  expect "guard control succeeds" (Result.is_ok (FailingGuard.decide ~now:50. request));
+  List.iter (fun callback ->
+    callback_failure := callback;
+    expect ("raising guard callback denies: " ^ callback)
+      (denied (FailingGuard.decide ~now:50. request)))
+    [ "subject id"; "resource id"; "container"; "administrator";
+      "required role"; "role comparison" ];
+  callback_failure := "";
   let now () = 50. in
   let token = match Challenge.issue ~now ~binding:"request-a" ~ttl:20. with
     | Ok value -> value | Error _ -> failwith "challenge issue" in
