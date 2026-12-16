@@ -179,8 +179,17 @@ val immediate : ?before_commit:(unit -> (unit,'e) result) -> t ->
     transaction is committed when [f] returns [Ok], and rolled back when it
     returns [Error] or raises; [Ok r] is [f]'s own result, and [Error] is a
     failure to begin, commit or roll back (or [f]'s ordinary exception, as [Sqlite]).
+    Rollback completion is checked on the same connection with an internal
+    empty transaction. If that check cannot establish that the transaction
+    ended, the connection is closed to release any retained writer lock. If
+    closing also fails, it is quarantined: all operations except {!close}
+    refuse it until a later close succeeds. SQLite can end the transaction
+    before reporting a rollback error; that error is still returned, but the
+    verified handle remains usable.
+    If ROLLBACK propagates an ordinary exception, it becomes a typed SQLite
+    error and the connection is quarantined without a probe.
     [Sys.Break] and [Out_of_memory] propagate after protected cleanup.
-    It is the one place in [id_store/] that opens a transaction. *)
+    It is the only public operation in [id_store/] that opens a transaction. *)
 (** An optional owned precommit gate runs after a successful callback immediately
     before COMMIT. Error rolls back as a callback Error would. Omission retains
     ordinary semantics; exceptions retain the same rollback/fatal rules. *)
