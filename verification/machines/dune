@@ -1,4 +1,4 @@
 (rocq.theory
  (name SeuilMachines)
- (modules MachineBridge BearerMachine)
+ (modules MachineBridge BearerMachine StatementGuard ClockInterleavings ExternalWriter)
  (theories Stdlib RocqMachines))

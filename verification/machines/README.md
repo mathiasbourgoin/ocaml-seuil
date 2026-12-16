@@ -17,9 +17,23 @@ but the safety conditions are defined by the guards in these small machines.
 Each machine also has a two-step witness ending in a granted state, so the
 results cannot pass merely because the model never grants.
 
+The three challenge machines make different premises explicit:
+
+| Machine | Checked statement | Premise and limit |
+| --- | --- | --- |
+| `StatementGuard.v` | For any sequence of its abstract callback and write events starting under a full guard, `trace_safe` keeps the row equal to the locked sample and acceptance requires that sample to be live. Separate witnesses show acceptance with no guard or with activation after a write. | The full guard is encoded in the transition rule; late activation is outside the quantified event traces. Calls inside `sqlite3_step`, other handles, clock correctness and SQLite failures are outside this machine. |
+| `ClockInterleavings.v` | Any number of clock ticks and writer attempts preserve the sampled deadline under its writer lock; an accepted run had a live sample. A witness shows that the wall clock can pass expiry before return. | The lock behavior is assumed, and the theorem says nothing about freshness at return. |
+| `ExternalWriter.v` | Any number of external writer attempts leave the sampled row unchanged while the first writer holds its lock; retry becomes possible after finish. A deferred-lock witness changes an expired row. | The single-writer rule is encoded in the machine. The theorem does not prove that every SQLite schedule follows it. |
+
+The corresponding controlled SQLite checks are in
+`id_store/test/challenge_clock_drift.ml` and
+`id_store/test/challenge_clock_lock_wait.ml`. They test selected executions;
+they do not establish a general refinement from the adapter to these machines.
+
 These are theorems about **the transition systems defined in these files**.
-Their `Decide` and `Authenticate` transitions implement their stated Boolean
-guards by definition. They do not prove that `Guard.decide`, `bearer_authenticate`,
-the callback implementations, or any consumer storage obey those transitions.
+Their transitions implement their stated guards and lock rules by definition.
+They do not prove that `Guard.decide`, `bearer_authenticate`, the challenge
+adapter, callback implementations, SQLite or any consumer storage obey those
+transitions.
 The general refinement from OCaml to these machines remains open. In
 particular, this package is not a certificate for the whole library.

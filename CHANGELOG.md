@@ -15,6 +15,8 @@
   races, compiling mutations and finite Quint models.
 - Replay generated Quint challenge paths against the actual SQLite adapter
   through an optional, pinned `ocaml-quint-connect` CI job.
+- Check three abstract Rocq machines for challenge statement guards and writer
+  locks, including counterexample witnesses for weaker rules.
 
 ## 0.1.0 — 2026-12-14
 
