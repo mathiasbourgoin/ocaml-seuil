@@ -113,9 +113,9 @@ def build_priority(tree: Path) -> None:
         raise SystemExit(f"NOT_COMPILED priority test or source:\n{output[-6000:]}")
 
 
-def priority_case(tree: Path) -> tuple[int, str]:
+def priority_case(tree: Path, index: int) -> tuple[int, str]:
     return run(tree, [str(tree / "_build/default" / PRIORITY_TEST),
-                      "test", "-v", "priority", "0"])
+                      "test", "-v", "priority", str(index)])
 
 
 def test_case(tree: Path, shim: Path | None, index: int) -> tuple[int, str]:
@@ -149,9 +149,10 @@ def main() -> None:
                           SHIM, "-ldl"], "build fault shim")
         build(tree)
         build_priority(tree)
-        code, output = priority_case(tree)
-        if code or "Test Successful" not in output:
-            raise SystemExit(f"baseline priority case failed:\n{output[-6000:]}")
+        for index in range(3):
+            code, output = priority_case(tree, index)
+            if code or "Test Successful" not in output:
+                raise SystemExit(f"baseline priority case {index} failed:\n{output[-6000:]}")
         code, output = test_case(tree, None, 0)
         if code == 0 or "FAIL owner handle closed after rollback failure" not in output:
             raise SystemExit("negative control: the test also passed without fault injection")
@@ -189,7 +190,7 @@ def main() -> None:
         path.write_text(original.replace(old, new), encoding="utf-8")
         try:
             build_priority(tree)
-            code, output = priority_case(tree)
+            code, output = priority_case(tree, 0)
             if (code == 0 or
                     "FAIL fatal wins over captured clock primary" not in output.splitlines()):
                 raise SystemExit(f"SURVIVED fatal-clock-priority:\n{output[-6000:]}")
@@ -212,8 +213,7 @@ def main() -> None:
             path.write_text(original.replace(old, new), encoding="utf-8")
             try:
                 build_priority(tree)
-                code, output = run(tree, [str(tree / "_build/default" / PRIORITY_TEST),
-                                          "test", "-v", "priority", str(case)])
+                code, output = priority_case(tree, case)
                 if code == 0 or f"FAIL {assertion}" not in output.splitlines():
                     raise SystemExit(f"SURVIVED {name}:\n{output[-6000:]}")
             finally:
