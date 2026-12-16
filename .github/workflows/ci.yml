@@ -175,3 +175,4 @@ jobs:
           opam pin add rocq-machines.0.1.0 "git+https://gitlab.com/nomadic-labs/ai-harness/rocq-machines.git#dd9a8f31549946ad2c9a013607ee1a4ec2f4d4b2" --no-action --yes
           opam install --yes rocq-core.9.1.1 rocq-stdlib rocq-machines
       - run: opam exec -- sh verification/machines/check_proofs.sh
+      - run: opam exec -- sh verification/roles/check_proofs.sh

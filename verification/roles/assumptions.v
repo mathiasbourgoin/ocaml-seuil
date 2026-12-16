@@ -1,0 +1,22 @@
+Require Import SeuilRoles.GenericRoleOrder SeuilRoles.NatRankOrder SeuilRoles.NatRankResolution.
+Print Assumptions SeuilRoles.GenericRoleOrder.choose_preserves_first.
+Print Assumptions SeuilRoles.GenericRoleOrder.choose_preserves_second.
+Print Assumptions SeuilRoles.GenericRoleOrder.dominates_trans.
+Print Assumptions SeuilRoles.GenericRoleOrder.resource_raise_preserves_container.
+Print Assumptions SeuilRoles.GenericRoleOrder.resource_raise_preserves_resource.
+Print Assumptions SeuilRoles.GenericRoleOrder.resource_raise_has_source.
+Print Assumptions SeuilRoles.GenericRoleOrder.admin_raise_preserves_held.
+Print Assumptions SeuilRoles.GenericRoleOrder.admin_raise_has_source.
+Print Assumptions SeuilRoles.GenericRoleOrder.effective_preserves_container.
+Print Assumptions SeuilRoles.GenericRoleOrder.effective_preserves_resource.
+Print Assumptions SeuilRoles.GenericRoleOrder.effective_preserves_administrator.
+Print Assumptions SeuilRoles.GenericRoleOrder.effective_has_source.
+Print Assumptions SeuilRoles.NatRankOrder.le_trans_local.
+Print Assumptions SeuilRoles.NatRankOrder.leb_true_le.
+Print Assumptions SeuilRoles.NatRankOrder.leb_false_gt.
+Print Assumptions SeuilRoles.NatRankOrder.at_least_refl.
+Print Assumptions SeuilRoles.NatRankOrder.at_least_trans.
+Print Assumptions SeuilRoles.NatRankOrder.positive_comparison_sound.
+Print Assumptions SeuilRoles.NatRankOrder.nonpositive_comparison_sound.
+Print Assumptions SeuilRoles.NatRankResolution.ranked_effective_preserves_container.
+Print Assumptions SeuilRoles.NatRankResolution.ranked_effective_preserves_resource.

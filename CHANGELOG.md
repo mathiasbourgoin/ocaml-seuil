@@ -17,6 +17,11 @@
   through an optional, pinned `ocaml-quint-connect` CI job.
 - Check three abstract Rocq machines for challenge statement guards and writer
   locks, including counterexample witnesses for weaker rules.
+- Compare 6,656 Guard decisions with an independent finite oracle and check a
+  38,016-state Quint role-decision model in CI.
+- Kernel-check generic Rocq role-order theorems and a natural-rank instance.
+  The generic results require four explicit comparator laws and do not prove
+  that any consumer's callbacks satisfy them.
 
 ## 0.1.0 — 2026-12-14
 
