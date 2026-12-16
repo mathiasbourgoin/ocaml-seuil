@@ -12,6 +12,15 @@
 
 (test
  (package seuil-id)
+ (name challenge_api_replay)
+ (modules challenge_api_replay)
+ (enabled_if (= %{env:SEUIL_CHALLENGE_REPLAY=false} true))
+ (libraries seuil seuil-id.store ocaml-quint-connect alcotest unix threads)
+ (deps ../../verification/challenge/traces/api_expired.itf.json
+       ../../verification/challenge/traces/api_replay.itf.json))
+
+(test
+ (package seuil-id)
  (name challenge_clock_lock_wait)
  (modules challenge_clock_lock_wait)
  (libraries seuil seuil-id.store alcotest unix threads))

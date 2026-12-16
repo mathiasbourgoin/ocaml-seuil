@@ -13,6 +13,8 @@
 - Sample challenge expiry after acquiring SQLite's write lock; keep the
   connection guarded through the update and check the boundary with SQLite
   races, compiling mutations and finite Quint models.
+- Replay generated Quint challenge paths against the actual SQLite adapter
+  through an optional, pinned `ocaml-quint-connect` CI job.
 
 ## 0.1.0 — 2026-12-14
 
