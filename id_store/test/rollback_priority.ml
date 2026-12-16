@@ -32,6 +32,15 @@ let fatal_wins_over_captured_primary () =
     Alcotest.(check bool) "fatal wins over captured clock primary" true
       (outcome = `Fatal))
 
+let out_of_memory_wins_over_captured_primary () =
+  with_database (fun c ->
+    latch_clock_error c;
+    let outcome =
+      try ignore (Connection.with_handle c (fun _ -> raise Out_of_memory)); `Returned
+      with Out_of_memory -> `Fatal | Failure _ -> `Primary in
+    Alcotest.(check bool) "out of memory wins over captured clock primary" true
+      (outcome = `Fatal))
+
 let captured_primary_still_wins_over_ordinary_result () =
   with_database (fun c ->
     latch_clock_error c;
@@ -47,5 +56,7 @@ let () = Alcotest.run "Seuil rollback exception priority" [
       fatal_wins_over_captured_primary;
     Alcotest.test_case "ordinary result retains latched clock" `Quick
       captured_primary_still_wins_over_ordinary_result;
+    Alcotest.test_case "out of memory beats latched ordinary clock" `Quick
+      out_of_memory_wins_over_captured_primary;
   ];
 ]

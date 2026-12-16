@@ -24,7 +24,8 @@ another close attempt.
 | A failed cleanup of the empty probe transaction cannot leave an available writer. | case 5 |
 | An ordinary deadline-clock exception during rollback cannot escape cleanup or retain the writer. | case 6 |
 | An interrupt during implicit close propagates and leaves the handle unavailable. | case 7 |
-| A fatal interruption outranks an already captured ordinary deadline-clock error. | `rollback_priority` case 0 |
+| `Sys.Break` and `Out_of_memory` outrank an already captured ordinary deadline-clock error. | `rollback_priority` cases 0 and 2 |
+| An ordinary result still propagates that captured clock error. | `rollback_priority` case 1 |
 
 Seven cases use the test-only `id_store/test/rollback_fault_shim.c`
 with `LD_PRELOAD` on Linux. It intercepts the SQLite C API and injects one
@@ -33,8 +34,9 @@ ordinary exception after the transaction opens; the rollback path must return
 a typed error and close the handle. Case 7 uses a signal raised from the close
 shim to verify that fatal cleanup interruption is not swallowed. The test
 executable is not linked into the library or installed. `check_code_mutations.py`
-builds a disposable source archive, runs all eight witnesses, checks that the
-first case fails without injection, then requires ten compiling source
+builds a disposable source archive, runs all eight fault witnesses and the
+priority cases, checks that the first fault case fails without injection,
+then requires twelve compiling source
 mutations to fail at their named assertions.
 A compile failure is `NOT_COMPILED`, never a killed mutation.
 

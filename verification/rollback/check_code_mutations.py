@@ -177,6 +177,7 @@ def main() -> None:
             finally:
                 path.write_text(original, encoding="utf-8")
             print(f"KILLED {mutation.name}", flush=True)
+        path = tree / "id_store/connection.ml"
         original = path.read_text(encoding="utf-8")
         old = "       | `Fatal fatal -> raise fatal"
         new = ("       | `Fatal fatal ->\n"
@@ -195,7 +196,30 @@ def main() -> None:
         finally:
             path.write_text(original, encoding="utf-8")
         print("KILLED fatal-clock-priority", flush=True)
-    print(f"rollback code mutations PASS: {len(MUTATIONS) + 1} compiled and killed",
+        for name, old, new, case, assertion in (
+            ("ordinary-primary-arm-removed",
+             "           | Some primary -> Foreign_primary.propagate primary",
+             "           | Some _ -> result",
+             1, "ordinary result retains captured primary"),
+            ("out-of-memory-classified-ordinary",
+             "         | exception (Sys.Break | Out_of_memory as fatal) -> `Fatal fatal",
+             "         | exception Sys.Break as fatal -> `Fatal fatal",
+             2, "out of memory wins over captured clock primary"),
+        ):
+            original = path.read_text(encoding="utf-8")
+            if original.count(old) != 1:
+                raise SystemExit(f"{name}: expected exactly one mutation site")
+            path.write_text(original.replace(old, new), encoding="utf-8")
+            try:
+                build_priority(tree)
+                code, output = run(tree, [str(tree / "_build/default" / PRIORITY_TEST),
+                                          "test", "-v", "priority", str(case)])
+                if code == 0 or f"FAIL {assertion}" not in output.splitlines():
+                    raise SystemExit(f"SURVIVED {name}:\n{output[-6000:]}")
+            finally:
+                path.write_text(original, encoding="utf-8")
+            print(f"KILLED {name}", flush=True)
+    print(f"rollback code mutations PASS: {len(MUTATIONS) + 3} compiled and killed",
           flush=True)
 
 
