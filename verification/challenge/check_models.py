@@ -61,11 +61,11 @@ def main() -> None:
     callbacks = ROOT / "callback_guard.qnt"
     for model in (clock, callbacks):
         check("model typecheck", QUINT, "typecheck", str(model))
-    verify(clock, ("candidateAcceptanceRequiresLiveAtSample",
-                   "candidateAcceptanceRequiresLiveAtLock",
+    verify(clock, ("postLockAcceptanceRequiresLiveAtSample",
+                   "postLockAcceptanceRequiresLiveAtLock",
                    "acceptanceOnlyAfterUpdate"), 8, passes=True, states=30)
-    for control in ("publicNeverAcceptsExpiredAtLock",
-                    "candidateNeverAcceptsExpiredAtUpdate"):
+    for control in ("preLockNeverAcceptsExpiredAtLock",
+                    "postLockNeverAcceptsExpiredAtUpdate"):
         verify(clock, (control,), 8, passes=False)
     verify(callbacks, ("guardedAcceptanceNeedsLiveBeforeClock",
                        "guardedAcceptanceNeedsLiveAtSample",
@@ -83,7 +83,7 @@ def main() -> None:
         stale = mutation(clock, "stage: 3, decisionLive: s.live,",
                          "stage: 3, decisionLive: s.liveAtLock,",
                          directory / "stale_clock.qnt")
-        verify(stale, ("candidateAcceptanceRequiresLiveAtSample",),
+        verify(stale, ("postLockAcceptanceRequiresLiveAtSample",),
                8, passes=False)
         source = callbacks.read_text(encoding="utf-8")
         start = source.index("  action challengeClockAttemptsWrite")

@@ -15,37 +15,37 @@ module challenge_clock_sample_point {
   }
   var s: State
 
-  action initPublic = s' = {
+  action initPreLock = s' = {
     mode: 0, stage: 0, live: true, decisionLive: false,
     observedLiveAtSample: false, liveAtLock: false,
     liveAtUpdate: false, accepted: false
   }
-  action initCandidate = s' = {
+  action initPostLock = s' = {
     mode: 1, stage: 0, live: true, decisionLive: false,
     observedLiveAtSample: false, liveAtLock: false,
     liveAtUpdate: false, accepted: false
   }
-  action init = any { initPublic, initCandidate }
+  action init = any { initPreLock, initPostLock }
 
-  action publicSample = all {
+  action preLockSample = all {
     s.mode == 0, s.stage == 0,
     s' = { ...s, stage: 1, decisionLive: s.live,
            observedLiveAtSample: s.live }
   }
-  action publicBegin = all {
+  action preLockBegin = all {
     s.mode == 0, s.stage == 1,
     s' = { ...s, stage: 2, liveAtLock: s.live }
   }
-  action candidateBegin = all {
+  action postLockBegin = all {
     s.mode == 1, s.stage == 0,
     s' = { ...s, stage: 2, liveAtLock: s.live }
   }
-  action candidateSample = all {
+  action postLockSample = all {
     s.mode == 1, s.stage == 2,
     s' = { ...s, stage: 3, decisionLive: s.live,
            observedLiveAtSample: s.live }
   }
-  action publicProceed = all {
+  action preLockProceed = all {
     s.mode == 0, s.stage == 2,
     s' = { ...s, stage: 3 }
   }
@@ -59,20 +59,20 @@ module challenge_clock_sample_point {
            accepted: s.decisionLive }
   }
   action step = any {
-    publicSample, publicBegin, candidateBegin, candidateSample,
-    publicProceed, timePasses, update
+    preLockSample, preLockBegin, postLockBegin, postLockSample,
+    preLockProceed, timePasses, update
   }
 
-  val candidateAcceptanceRequiresLiveAtSample =
+  val postLockAcceptanceRequiresLiveAtSample =
     s.mode != 1 or not(s.accepted) or s.observedLiveAtSample
-  val candidateAcceptanceRequiresLiveAtLock =
+  val postLockAcceptanceRequiresLiveAtLock =
     s.mode != 1 or not(s.accepted) or s.liveAtLock
   val acceptanceOnlyAfterUpdate = not(s.accepted) or s.stage == 4
 
   // Both are deliberately false. A pre-lock sample can outlive the lock
   // wait; time can advance between the current sample and UPDATE.
-  val publicNeverAcceptsExpiredAtLock =
+  val preLockNeverAcceptsExpiredAtLock =
     s.mode != 0 or not(s.accepted) or s.liveAtLock
-  val candidateNeverAcceptsExpiredAtUpdate =
+  val postLockNeverAcceptsExpiredAtUpdate =
     s.mode != 1 or not(s.accepted) or s.liveAtUpdate
 }
