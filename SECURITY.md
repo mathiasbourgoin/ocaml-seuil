@@ -23,3 +23,18 @@ The core `seuil` library, `seuil-id`, the test fixtures and the optional
 public internet service; its operator is responsible for ingress controls and
 deployment testing. The [security rules](docs/security-rules.md) state the
 library's guarantees and current limits.
+
+## Loopback service availability limit
+
+The optional `seuil-id` loopback service shares one pre-login quota across all
+anonymous callers: 20 context creations per rolling minute and at most 256
+live contexts. Twenty successful creations can therefore refuse another
+client's login until the minute window advances. The store does not know an
+external client's origin and does not apply a per-client quota. If an operator
+places an ingress in front of this service, that ingress must enforce its own
+per-client admission before forwarding requests; the loopback port must not be
+exposed directly. On a shared host, local processes can bypass that ingress
+through the loopback port; isolate the service from untrusted local clients.
+The shared quota bounds store work but does not guarantee
+login availability under hostile traffic. See the
+[loopback service guide](id_http/README.md) for the deployment boundary.

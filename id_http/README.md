@@ -5,6 +5,20 @@ daemon. It provides no TLS, proxy trust, discovery, consumer installation or own
 allowlist. Use an isolated browser integration environment for HTTPS and consumer proof;
 do not expose the HTTP port publicly.
 
+## Shared pre-login capacity
+
+The SQLite pre-login store admits at most 20 new contexts in a rolling minute
+and 256 live contexts across **all** anonymous callers. One caller can exhaust
+the shared minute quota and make another caller's login start fail. The
+loopback service cannot derive a trustworthy external client identity from
+requests forwarded by a proxy, so it does not implement a per-client limit.
+Any ingress that makes this service reachable must enforce per-client admission
+before forwarding requests and keep the service port bound to loopback. Other
+local processes can bypass the ingress unless the service is isolated from
+untrusted local clients. The
+shared store limits protect work and row count; they do not prove availability
+against an anonymous client. See the [security policy](../SECURITY.md).
+
 Supported positional grammar:
 
 ```text

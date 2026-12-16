@@ -23,6 +23,10 @@ and an optional OpenSSL based channel cryptography provider.
 
 The local service is a loopback profile. Deployment, TLS termination, key
 custody, backups and consumer authorization policy belong to its operator.
+Its anonymous pre-login quota is shared across callers: 20 creations per
+rolling minute and 256 live contexts. An exposed ingress needs its own
+per-client admission policy; see the [security policy](SECURITY.md) and
+[loopback guide](id_http/README.md).
 The channel provider supplies cryptographic operations and does not establish
 an end-to-end protocol on its own.
 
