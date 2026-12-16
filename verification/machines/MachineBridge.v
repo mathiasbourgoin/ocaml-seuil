@@ -1,5 +1,5 @@
-(* Executable fail-closed boundary model using rocq-machines. This is a
-   model theorem; the OCaml Guard connection is tested on finite traces. *)
+(* Abstract fail-closed boundary model using rocq-machines. These theorems
+   concern this transition system, not the OCaml Guard implementation. *)
 From RocqMachines Require Import Machine.
 
 Record boundary := {
@@ -53,4 +53,13 @@ Theorem every_reachable_decision_is_safe :
 Proof.
   apply invariant_reachable.
   exact safe_inductive.
+Qed.
+
+Example grant_witness :
+  exists classified_state granted_state,
+    transition initial Classify = Some classified_state /\
+    transition classified_state Decide = Some granted_state /\
+    granted granted_state = true.
+Proof.
+  eexists; eexists; repeat split; reflexivity.
 Qed.

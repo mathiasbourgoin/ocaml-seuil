@@ -2,6 +2,8 @@ Require Import SeuilMachines.MachineBridge SeuilMachines.BearerMachine.
 
 Print Assumptions SeuilMachines.MachineBridge.safe_inductive.
 Print Assumptions SeuilMachines.MachineBridge.every_reachable_decision_is_safe.
+Print Assumptions SeuilMachines.MachineBridge.grant_witness.
 Print Assumptions SeuilMachines.BearerMachine.permit_requires_every_fact.
 Print Assumptions SeuilMachines.BearerMachine.safe_inductive.
 Print Assumptions SeuilMachines.BearerMachine.every_reachable_grant_is_valid.
+Print Assumptions SeuilMachines.BearerMachine.grant_witness.

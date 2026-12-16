@@ -1,4 +1,4 @@
-(* Executable fail-closed bearer boundary. This models the facts supplied by a
+(* Abstract fail-closed bearer boundary. This models the facts supplied by a
    consumer store and clock, not the OCaml implementation of either callback. *)
 From RocqMachines Require Import Machine.
 
@@ -81,4 +81,19 @@ Theorem every_reachable_grant_is_valid :
 Proof.
   apply invariant_reachable.
   exact safe_inductive.
+Qed.
+
+Definition valid_facts_witness : facts :=
+  {| row_active := true; digest_matches := true;
+     clock_finite := true; expiry_finite := true;
+     before_expiry := true; clock_returns := true;
+     lookup_returns := true |}.
+
+Example grant_witness :
+  exists configured_state granted_state,
+    transition initial (Configure valid_facts_witness) = Some configured_state /\
+    transition configured_state Authenticate = Some granted_state /\
+    granted granted_state = true.
+Proof.
+  eexists; eexists; repeat split; reflexivity.
 Qed.
