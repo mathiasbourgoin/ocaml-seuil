@@ -38,6 +38,7 @@ jobs:
           opam exec -- ./_build/default/mutation/check_mutation.exe --tier per-change --project .
       - run: opam exec -- python3 verification/grant/check_code_mutations.py
       - run: opam exec -- python3 verification/rollback/check_code_mutations.py
+      - run: opam exec -- python3 verification/challenge/check_code_mutations.py
 
   channel-crypto:
     runs-on: ubuntu-26.04
@@ -106,6 +107,18 @@ jobs:
         working-directory: verification/rollback
       - run: python3 check_models.py
         working-directory: verification/rollback
+  challenge-models:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y nodejs npm default-jre-headless python3
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: verification/challenge
+      - run: python3 check_models.py
+        working-directory: verification/challenge
   rocq-machines:
     runs-on: ubuntu-26.04
     timeout-minutes: 60

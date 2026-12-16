@@ -6,6 +6,18 @@
 
 (test
  (package seuil-id)
+ (name challenge_clock_drift)
+ (modules challenge_clock_drift)
+ (libraries seuil seuil-id.store alcotest unix threads))
+
+(test
+ (package seuil-id)
+ (name challenge_clock_lock_wait)
+ (modules challenge_clock_lock_wait)
+ (libraries seuil seuil-id.store alcotest unix threads))
+
+(test
+ (package seuil-id)
  (name grant_sql_prearm)
  (modules grant_sql_prearm)
  (libraries seuil seuil-id.store alcotest unix threads))

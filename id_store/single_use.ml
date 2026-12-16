@@ -40,16 +40,25 @@ let explain c row hash =
   | (Challenge | Refresh_token), [ [ Some "0" ] ] -> Ok Expired
   | _ -> Error (Sqlite "a single-use row's state could not be read")
 
-let consume_in c row ~hash ~now =
-  let* changed = Connection.run c (consume_statement row) [ Int now; Blob hash ] in
+let outcome_after_run c row hash changed =
   match changed with
   | 1 -> Ok Consumed
   | 0 -> explain c row hash
   | n -> Error (Sqlite (Printf.sprintf "one consumption changed %d rows: rolled back" n))
 
+let consume_in c row ~hash ~now =
+  let* changed = Connection.run c (consume_statement row) [ Int now; Blob hash ] in
+  outcome_after_run c row hash changed
+
 let flatten = function Ok result -> result | Error e -> Error e
 
 let consume c row ~hash ~now = flatten (Connection.immediate c (fun () -> consume_in c row ~hash ~now))
+
+let consume_with_clock c row ~hash ~now =
+  flatten (Connection.immediate c (fun () ->
+    let* changed = Connection.run_with_clock c (consume_statement row)
+      ~values:(fun sampled -> [ Int sampled; Blob hash ]) ~now in
+    outcome_after_run c row hash changed))
 
 (* One INSERT in a transaction of its own. *)
 let insert c sql values =

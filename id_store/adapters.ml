@@ -82,7 +82,7 @@ module Challenges = struct
       type challenge_ref = string
 
       let consume_challenge hash =
-        match Single_use.consume c Single_use.Challenge ~hash ~now:(now ()) with
+        match Single_use.consume_with_clock c Single_use.Challenge ~hash ~now with
         | Ok Single_use.Consumed -> Seuil.Consumed
         | Ok (Single_use.Already_consumed | Single_use.Revoked | Single_use.Expired | Single_use.Unknown) | Error _ ->
           Seuil.Not_consumed
