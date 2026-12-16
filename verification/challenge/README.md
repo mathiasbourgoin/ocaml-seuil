@@ -27,7 +27,7 @@ durable under every storage failure.
 | --- | --- | --- |
 | `clock_sample.qnt` | Acceptance uses a live sample taken with the write lock held. | A sample taken before `BEGIN IMMEDIATE` can outlive a lock wait. Time can also advance between sample and update. |
 | `callback_guard.qnt` | An attempted same-connection callback write is refused; an expired row remains denied. | If the reentry guard is removed, a callback can extend the row. |
-| `id_store/test/challenge_clock_drift.ml` | A controlled clock that expires during `BEGIN` is refused; clock and observer reentry cannot extend an expired row. | The pre-lock adapter call and a removed connection busy guard both compile and fail this test. |
+| `id_store/test/challenge_clock_drift.ml` | A controlled clock that expires during `BEGIN` is refused; clock and observer reentry cannot extend an expired row; callback errors and a spent deadline deny without consumption. | The pre-lock adapter call and a removed connection busy guard both compile and fail this test. |
 | `id_store/test/challenge_clock_lock_wait.ml` | A contender waits for a real SQLite writer lock and samples expiry after release. | Its old pre-lock call would consume with the stale sample. |
 
 Run the OCaml tests and the two compiling code mutations under the repository

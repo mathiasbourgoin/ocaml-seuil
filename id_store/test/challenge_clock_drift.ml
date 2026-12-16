@@ -116,6 +116,51 @@ let clock_failure_rolls_back_and_connection_recovers () =
       Alcotest.(check bool) "connection remains usable" true
         (Live.consume_challenge reentry_hash = Seuil.Consumed)))
 
+let observer_failure_rolls_back_and_connection_recovers () =
+  with_database (fun path ->
+    let c = ok_connection "open" (Connection.open_ path) in
+    Fun.protect ~finally:(fun () -> ignore (Connection.close c)) (fun () ->
+      ignore (ok_schema "migrate" (Schema.migrate c));
+      ok_connection "issue"
+        (Single_use.issue_challenge c ~challenge_hash:reentry_hash ~binding:"fixture"
+           ~issued_at:(before_expiry - 60) ~expires_at:expiry);
+      ok_connection "observe" (Connection.observe c (fun sql ->
+        if String.starts_with ~prefix:"UPDATE challenges SET consumed_at" sql
+        then raise Exit));
+      let module Store =
+        (val Adapters.Challenges.storage c ~now:(fun () -> before_expiry)) in
+      Alcotest.(check bool) "observer failure denies" true
+        (Store.consume_challenge reentry_hash = Seuil.Not_consumed);
+      ok_connection "clear observer" (Connection.observe c ignore);
+      Alcotest.(check bool) "rollback leaves challenge live" true
+        (Store.consume_challenge reentry_hash = Seuil.Consumed)))
+
+let deadline_after_sample_refuses_without_consuming () =
+  with_database (fun path ->
+    let live_clock = Mtime.of_uint64_ns 10_000_000_000L in
+    let deadline = Mtime.of_uint64_ns 60_000_000_000L in
+    let current = ref live_clock in
+    let c = ok_connection "open bounded"
+      (Connection.open_ ~deadline:((fun () -> !current), deadline) path) in
+    Fun.protect ~finally:(fun () -> ignore (Connection.close c)) (fun () ->
+      ignore (ok_schema "migrate" (Schema.migrate c));
+      ok_connection "issue"
+        (Single_use.issue_challenge c ~challenge_hash:reentry_hash ~binding:"fixture"
+           ~issued_at:(before_expiry - 60) ~expires_at:expiry);
+      let module Store =
+        (val Adapters.Challenges.storage c ~now:(fun () ->
+          current := deadline;
+          before_expiry)) in
+      Alcotest.(check bool) "expired budget after sample denies" true
+        (Store.consume_challenge reentry_hash = Seuil.Not_consumed);
+      let verifier = ok_connection "open verifier" (Connection.open_ path) in
+      Fun.protect ~finally:(fun () -> ignore (Connection.close verifier)) (fun () ->
+        Alcotest.(check bool) "challenge was not consumed" true
+          (ok_connection "read row"
+             (Connection.select verifier
+                "SELECT consumed_at FROM challenges WHERE challenge_hash = ?1"
+                [ Connection.Blob reentry_hash ]) = [ [ None ] ]))))
+
 let () = Alcotest.run "Seuil challenge clock drift" [
   "expiry boundary", [
     Alcotest.test_case "sample after begin refuses expired challenge" `Quick
@@ -124,5 +169,9 @@ let () = Alcotest.run "Seuil challenge clock drift" [
       callbacks_cannot_change_an_expired_row;
     Alcotest.test_case "clock failure rolls back" `Quick
       clock_failure_rolls_back_and_connection_recovers;
+    Alcotest.test_case "observer failure rolls back" `Quick
+      observer_failure_rolls_back_and_connection_recovers;
+    Alcotest.test_case "deadline after sample refuses" `Quick
+      deadline_after_sample_refuses_without_consuming;
   ];
 ]
