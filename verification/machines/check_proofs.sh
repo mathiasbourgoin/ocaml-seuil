@@ -4,7 +4,8 @@ set -eu
 cd "$(dirname "$0")"
 test "$(rocq --version | sed -n 's/^The Rocq Prover, version \([0-9][0-9.]*\).*/\1/p')" = 9.1.1
 
-opam exec -- dune build --root . MachineBridge.vo BearerMachine.vo
+opam exec -- dune build --root . MachineBridge.vo BearerMachine.vo \
+  StatementGuard.vo ClockInterleavings.vo ExternalWriter.vo
 proof_dir=$(mktemp -d)
 cleanup() {
   result=$?
@@ -20,7 +21,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 rocq check -Q _build/default SeuilMachines \
-  SeuilMachines.MachineBridge SeuilMachines.BearerMachine > "$proof_dir/kernel.log" 2>&1
+  SeuilMachines.MachineBridge SeuilMachines.BearerMachine \
+  SeuilMachines.StatementGuard SeuilMachines.ClockInterleavings \
+  SeuilMachines.ExternalWriter > "$proof_dir/kernel.log" 2>&1
 grep -Fq 'Modules were successfully checked' "$proof_dir/kernel.log"
 declared=$(awk '
   FNR == 1 { module = FILENAME; sub(/\.v$/, "", module) }
@@ -29,9 +32,10 @@ declared=$(awk '
     sub(/:.*/, "", name)
     print module "." name
   }
-' MachineBridge.v BearerMachine.v | sort)
+' MachineBridge.v BearerMachine.v StatementGuard.v ClockInterleavings.v \
+  ExternalWriter.v | sort)
 queried=$(awk '
-  /^Print Assumptions SeuilMachines\.(MachineBridge|BearerMachine)\.[A-Za-z_][A-Za-z0-9_]*\.$/ {
+  /^Print Assumptions SeuilMachines\.(MachineBridge|BearerMachine|StatementGuard|ClockInterleavings|ExternalWriter)\.[A-Za-z_][A-Za-z0-9_]*\.$/ {
     name = $3
     sub(/^SeuilMachines\./, "", name)
     sub(/\.$/, "", name)
@@ -47,7 +51,8 @@ fi
 expected=$(printf '%s\n' "$declared" | wc -l)
 queries=$(grep -c '^Print Assumptions ' assumptions.v)
 completed=$(grep -oE '(^|[^[:alnum:]_])(Qed|Defined)\.' \
-  MachineBridge.v BearerMachine.v | wc -l)
+  MachineBridge.v BearerMachine.v StatementGuard.v ClockInterleavings.v \
+  ExternalWriter.v | wc -l)
 if [ "$queries" -ne "$expected" ] || [ "$completed" -ne "$expected" ]; then
   printf 'proof source mismatch: declarations=%s queries=%s completions=%s\n' \
     "$expected" "$queries" "$completed" >&2
@@ -55,15 +60,16 @@ if [ "$queries" -ne "$expected" ] || [ "$completed" -ne "$expected" ]; then
 fi
 if ! awk '
   NF == 0 { next }
-  /^Require Import SeuilMachines\.MachineBridge SeuilMachines\.BearerMachine\.$/ { next }
-  /^Print Assumptions SeuilMachines\.(MachineBridge|BearerMachine)\.[A-Za-z_][A-Za-z0-9_]*\.$/ { next }
+  /^Require Import SeuilMachines\.MachineBridge SeuilMachines\.BearerMachine SeuilMachines\.StatementGuard SeuilMachines\.ClockInterleavings SeuilMachines\.ExternalWriter\.$/ { next }
+  /^Print Assumptions SeuilMachines\.(MachineBridge|BearerMachine|StatementGuard|ClockInterleavings|ExternalWriter)\.[A-Za-z_][A-Za-z0-9_]*\.$/ { next }
   { exit 1 }
 ' assumptions.v; then
   echo 'unrecognized command in assumptions.v' >&2
   exit 1
 fi
 if grep -Eq '(^|[^[:alnum:]_])(Axiom|Axioms|Parameter|Parameters|Hypothesis|Hypotheses|Variable|Variables|Context|Conjecture|Admitted)([^[:alnum:]_]|$)' \
-  MachineBridge.v BearerMachine.v; then
+  MachineBridge.v BearerMachine.v StatementGuard.v ClockInterleavings.v \
+  ExternalWriter.v; then
   echo 'unchecked assumption or admitted proof in machine source' >&2
   exit 1
 fi
