@@ -98,7 +98,8 @@ custody files. Deployment still requires integration testing with the intended
 browser, authenticator and HTTPS ingress.
 
 The [verification packages](verification/) include finite Quint models for
-grant, rollback and [challenge expiry](verification/challenge/README.md), plus
+grant, rollback, [challenge expiry](verification/challenge/README.md) and
+[Guard role decisions](verification/guard/README.md), plus
 [Rocq machines](verification/machines/README.md). Their documented assumptions
 and checked properties are local to those boundaries; they do not certify
 the whole library.
