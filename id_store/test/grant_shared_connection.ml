@@ -166,9 +166,9 @@ let throwing_observer_cannot_block_rollback () =
       match Connection.exec c "INSERT INTO enrolment_grants (grant_hash, subject, method, expires_at) VALUES (x'01', 'ada', 'passkey', '2')" with
       | Ok () -> Ok ()
       | Error e -> Alcotest.fail (Connection.error_message e)) in
+    Alcotest.(check int) "internal rollback bypasses observer" 0 !rollback_seen;
     checked_observe c ignore;
     Alcotest.(check int) "commit observer was exercised" 1 !commit_seen;
-    Alcotest.(check int) "internal rollback bypasses observer" 0 !rollback_seen;
     Alcotest.(check bool) "throwing commit observer refuses" true
       (match outcome with Error _ -> true | _ -> false);
     let rows = ok_connection "grant count after rollback"

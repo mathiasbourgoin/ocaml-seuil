@@ -9,3 +9,8 @@
  (name grant_sql_prearm)
  (modules grant_sql_prearm)
  (libraries seuil seuil-id.store alcotest unix threads))
+
+(executable
+ (name rollback_quarantine)
+ (modules rollback_quarantine)
+ (libraries seuil-id.store alcotest unix mtime.clock.os))
