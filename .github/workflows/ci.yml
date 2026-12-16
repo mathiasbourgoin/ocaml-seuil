@@ -109,6 +109,8 @@ jobs:
         working-directory: verification/guard
       - run: python3 check_models.py
         working-directory: verification/guard
+      - run: python3 check_description_traces.py
+        working-directory: verification/guard
 
   rollback-models:
     runs-on: ubuntu-26.04
@@ -159,6 +161,9 @@ jobs:
           SEUIL_CHALLENGE_REPLAY=true opam exec -- dune build id_store/test/challenge_api_replay.exe
           SEUIL_CHALLENGE_TRACE_DIR=verification/challenge/traces \
             opam exec -- ./_build/default/id_store/test/challenge_api_replay.exe
+          SEUIL_GUARD_REPLAY=true opam exec -- dune build test/guard_description_replay.exe
+          SEUIL_GUARD_TRACE_DIR=verification/guard/traces \
+            opam exec -- ./_build/default/test/guard_description_replay.exe
   rocq-machines:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
