@@ -55,6 +55,13 @@ val consume : Connection.t -> row -> hash:string -> now:int -> (outcome, Connect
     [now] is [Expired]. A failure of the transaction is an [Error] and
     consumes nothing. *)
 
+val consume_with_clock : Connection.t -> row -> hash:string -> now:(unit -> int) ->
+  (outcome, Connection.error) result
+(** Consume after [BEGIN IMMEDIATE] has acquired SQLite's write lock. [now]
+    is sampled once while the connection remains guarded through the update;
+    the guarded update uses that exact sample for expiry and [consumed_at].
+    Expiry is defined at the sample, not at a later wall-clock instant. *)
+
 (** {1 Issuance}
 
     Each of these inserts one row in its own [BEGIN IMMEDIATE] transaction,

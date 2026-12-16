@@ -102,9 +102,8 @@ let close t =
         Ok ())
       else Error (Sqlite "the handle is busy and was not closed"))
 
-(* A statement, seen by the observer before it runs. *)
-let with_statement ?(notify=true) t sql f = with_handle t (fun db ->
-  let available=if sql="ROLLBACK" then true else match t.deadline with
+let statement_available t db sql =
+  if sql="ROLLBACK" then true else match t.deadline with
     |None->true
     |Some(now,deadline)->
       let sampled=now() in
@@ -113,8 +112,12 @@ let with_statement ?(notify=true) t sql f = with_handle t (fun db ->
         if remaining<1 then false else (
           if not(String.starts_with ~prefix:"PRAGMA busy_timeout" sql) then
             Sqlite3.busy_timeout db (min t.busy_timeout_ms remaining);
-          true)) in
-  if not available then Error Deadline else (if notify then t.observer sql; f db))
+          true))
+
+(* A statement, seen by the observer before it runs. *)
+let with_statement ?(notify=true) t sql f = with_handle t (fun db ->
+  if not (statement_available t db sql) then Error Deadline
+  else (if notify then t.observer sql; f db))
 
 (* Transfer the already validated startup handle to a long-lived service. The
    original remains bounded and unusable after transfer; ordinary opens never
@@ -210,6 +213,18 @@ let run t sql values =
   with_statement t sql (fun db ->
       prepared db sql values (fun stmt ->
           match stepped db stmt [] with Ok _ -> Ok (Sqlite3.changes db) | Error e -> Error e))
+
+let run_with_clock t sql ~values ~now =
+  with_handle t (fun db ->
+      let sampled = now () in
+      (* Keep the connection busy from the sample through sqlite3_step: the
+         clock and observer cannot re-enter it to alter the guarded row. *)
+      if not (statement_available t db sql) then Error Deadline else (
+        t.observer sql;
+        prepared db sql (values sampled) (fun stmt ->
+            match stepped db stmt [] with
+            | Ok _ -> Ok (Sqlite3.changes db)
+            | Error e -> Error e)))
 
 let select t sql values = with_statement t sql (fun db -> prepared db sql values (fun stmt -> stepped db stmt []))
 

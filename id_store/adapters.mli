@@ -65,7 +65,8 @@ module Challenges : sig
     Connection.t -> now:(unit -> int) -> (module Seuil.CHALLENGE_STORAGE with type challenge_ref = string)
   (** [storage c ~now] is the challenge store over [c]: a [challenge_ref] is
       a challenge's hash, and [consume_challenge] is
-      {!Single_use.consume} of that [Challenge] row as of [now ()] — the one
+      {!Single_use.consume_with_clock} of that [Challenge] row as of [now ()] sampled
+      after the SQLite write lock is acquired — the one
       guarded [UPDATE] inside [BEGIN IMMEDIATE] — {!Seuil.Consumed} only
       when it answers [Consumed], and {!Seuil.Not_consumed} for every other
       outcome and for a failure. *)

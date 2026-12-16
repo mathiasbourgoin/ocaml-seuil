@@ -97,6 +97,12 @@ synthetic databases; the runner profile is checked for refusal with missing
 custody files. Deployment still requires integration testing with the intended
 browser, authenticator and HTTPS ingress.
 
+The [verification packages](verification/) include finite Quint models for
+grant, rollback and [challenge expiry](verification/challenge/README.md), plus
+[Rocq machines](verification/machines/README.md). Their documented assumptions
+and checked properties are local to those boundaries; they do not certify
+the whole library.
+
 The source is available under the [MIT license](LICENSE). The core security
 contract is recorded in [security rules](docs/security-rules.md). For every
 installed executable, its arguments, profile format and exit behaviour, see

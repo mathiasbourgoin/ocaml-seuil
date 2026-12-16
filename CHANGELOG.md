@@ -10,6 +10,9 @@
   observer. `Connection.observe` now returns a typed result.
 - Extend the grant conformance kit and executable SQLite fault witnesses; add
   finite Quint models with a separate CI check.
+- Sample challenge expiry after acquiring SQLite's write lock; keep the
+  connection guarded through the update and check the boundary with SQLite
+  races, compiling mutations and finite Quint models.
 
 ## 0.1.0 — 2026-12-14
 

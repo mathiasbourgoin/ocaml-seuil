@@ -155,6 +155,14 @@ val run : t -> string -> value list -> (int, error) result
     not the statement's parameter count is an [Sqlite] error and nothing
     runs. Refused like {!query}. *)
 
+val run_with_clock : t -> string -> values:(int -> value list) -> now:(unit -> int) -> (int, error) result
+(** [run_with_clock t sql ~values ~now] samples [now] while the owned
+    connection is busy, then binds [values sampled] and executes [sql] without
+    releasing that guard. The caller must acquire its SQLite write lock before
+    this call if row stability is required. The sample is the time decision
+    point: wall time may advance before the statement finishes. Supplied clock
+    and observer callbacks cannot re-enter this connection. *)
+
 val select : t -> string -> value list -> (string option list list, error) result
 (** [select t sql values] is {!query} with [values] bound as {!run} binds
     them. *)
