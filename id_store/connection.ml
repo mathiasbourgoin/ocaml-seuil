@@ -88,9 +88,12 @@ let with_handle ?(check_primary=true) ?(allow_quarantined=false) t f =
          | exception (Sys.Break | Out_of_memory as fatal) -> `Fatal fatal
          | exception e -> `Result (if check_primary && exhausted_lock t then
              Error Deadline else Error (Sqlite (Printexc.to_string e))) in
-       match (if check_primary then !(t.clock_primary) else None) with
-       | Some primary -> Foreign_primary.propagate primary
-       | None -> (match outcome with `Result result -> result | `Fatal fatal -> raise fatal)))
+       match outcome with
+       | `Fatal fatal -> raise fatal
+       | `Result result ->
+           (match (if check_primary then !(t.clock_primary) else None) with
+           | Some primary -> Foreign_primary.propagate primary
+           | None -> result)))
 
 let close t =
   with_handle ~check_primary:false ~allow_quarantined:true t (fun db ->

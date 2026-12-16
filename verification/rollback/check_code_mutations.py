@@ -12,6 +12,7 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[2]
 TEST = "id_store/test/rollback_quarantine.exe"
+PRIORITY_TEST = "id_store/test/rollback_priority.exe"
 GROUP = "rollback failure"
 SHIM = "id_store/test/rollback_fault_shim.c"
 CASES = (
@@ -106,6 +107,17 @@ def build(tree: Path) -> None:
         raise SystemExit(f"NOT_COMPILED rollback test or source:\n{output[-6000:]}")
 
 
+def build_priority(tree: Path) -> None:
+    code, output = run(tree, ["dune", "build", "--root", str(tree), PRIORITY_TEST])
+    if code:
+        raise SystemExit(f"NOT_COMPILED priority test or source:\n{output[-6000:]}")
+
+
+def priority_case(tree: Path) -> tuple[int, str]:
+    return run(tree, [str(tree / "_build/default" / PRIORITY_TEST),
+                      "test", "-v", "priority", "0"])
+
+
 def test_case(tree: Path, shim: Path | None, index: int) -> tuple[int, str]:
     env: dict[str, str] = {}
     if shim is not None:
@@ -136,6 +148,10 @@ def main() -> None:
                           "-Wextra", "-Werror", "-o", str(shim),
                           SHIM, "-ldl"], "build fault shim")
         build(tree)
+        build_priority(tree)
+        code, output = priority_case(tree)
+        if code or "Test Successful" not in output:
+            raise SystemExit(f"baseline priority case failed:\n{output[-6000:]}")
         code, output = test_case(tree, None, 0)
         if code == 0 or "FAIL owner handle closed after rollback failure" not in output:
             raise SystemExit("negative control: the test also passed without fault injection")
@@ -161,7 +177,25 @@ def main() -> None:
             finally:
                 path.write_text(original, encoding="utf-8")
             print(f"KILLED {mutation.name}", flush=True)
-    print(f"rollback code mutations PASS: {len(MUTATIONS)} compiled and killed",
+        original = path.read_text(encoding="utf-8")
+        old = "       | `Fatal fatal -> raise fatal"
+        new = ("       | `Fatal fatal ->\n"
+               "           (match !(t.clock_primary) with\n"
+               "           | Some primary -> Foreign_primary.propagate primary\n"
+               "           | None -> raise fatal)")
+        if original.count(old) != 1:
+            raise SystemExit("fatal-clock-priority: expected exactly one mutation site")
+        path.write_text(original.replace(old, new), encoding="utf-8")
+        try:
+            build_priority(tree)
+            code, output = priority_case(tree)
+            if (code == 0 or
+                    "FAIL fatal wins over captured clock primary" not in output.splitlines()):
+                raise SystemExit(f"SURVIVED fatal-clock-priority:\n{output[-6000:]}")
+        finally:
+            path.write_text(original, encoding="utf-8")
+        print("KILLED fatal-clock-priority", flush=True)
+    print(f"rollback code mutations PASS: {len(MUTATIONS) + 1} compiled and killed",
           flush=True)
 
 

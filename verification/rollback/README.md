@@ -24,6 +24,7 @@ another close attempt.
 | A failed cleanup of the empty probe transaction cannot leave an available writer. | case 5 |
 | An ordinary deadline-clock exception during rollback cannot escape cleanup or retain the writer. | case 6 |
 | An interrupt during implicit close propagates and leaves the handle unavailable. | case 7 |
+| A fatal interruption outranks an already captured ordinary deadline-clock error. | `rollback_priority` case 0 |
 
 Seven cases use the test-only `id_store/test/rollback_fault_shim.c`
 with `LD_PRELOAD` on Linux. It intercepts the SQLite C API and injects one
@@ -33,7 +34,7 @@ a typed error and close the handle. Case 7 uses a signal raised from the close
 shim to verify that fatal cleanup interruption is not swallowed. The test
 executable is not linked into the library or installed. `check_code_mutations.py`
 builds a disposable source archive, runs all eight witnesses, checks that the
-first case fails without injection, then requires nine compiling source
+first case fails without injection, then requires ten compiling source
 mutations to fail at their named assertions.
 A compile failure is `NOT_COMPILED`, never a killed mutation.
 
@@ -61,6 +62,10 @@ must keep those assumptions visible.
 
 Cases 1, 6 and 7 examine implementation details outside the finite model:
 physical close refusal, ordinary callback exceptions and fatal interruption.
+The separate `rollback_priority` executable compiles a test-only copy of the
+exact `connection.ml` source without its public interface. It drives the
+private latched-clock state with a fatal callback, so the priority is checked
+deterministically without a runtime test hook in the installed library.
 The model's `quarantined` flag means logically unavailable whether the
 underlying handle has already closed or is waiting for a close retry. Its
 probe result assumes that SQLite reports `BEGIN` and the empty cleanup

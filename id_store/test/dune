@@ -10,6 +10,16 @@
  (modules grant_sql_prearm)
  (libraries seuil seuil-id.store alcotest unix threads))
 
+; Compile a test-only copy of the exact implementation without its public
+; interface, so the callback/fatal priority can be driven deterministically.
+(copy_files ../connection.ml)
+
+(test
+ (package seuil-id)
+ (name rollback_priority)
+ (modules rollback_priority connection)
+ (libraries alcotest sqlite3 mtime.clock.os threads))
+
 (executable
  (name rollback_quarantine)
  (modules rollback_quarantine)
