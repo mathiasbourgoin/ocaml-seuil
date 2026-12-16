@@ -47,3 +47,39 @@ claim.
 Run the cases with `dune exec test/guard_role_matrix.exe` and
 `dune exec test/guard_comparator_gap.exe`. The normal `dune runtest` alias
 also runs them with the rest of the suite.
+
+## Finite decision model
+
+`role_matrix.qnt` models one decision in three steps: eligibility, exclusion,
+then role comparison. Three role labels receive every one of the 27 rank
+assignments, which present all 13 total preorders with duplicates. Optional
+container, resource and required roles have four values each; eligibility,
+exclusion and global administration have two each. TLC explores all 13,824
+initial states and 38,016 reachable states. Apalache checks the same 15 state
+invariants through four steps. The invariants cover the exact decision and
+denial reason against a separately implemented rank and source-role oracle,
+the order of the stages, and equality of live inputs with an initialization
+snapshot. Six deliberately false properties demonstrate that the expected
+grant and denial paths are reachable. Fourteen compiling model changes must
+produce counterexamples, including one that flips the administrative input.
+
+Run the standalone checker with:
+
+```sh
+cd verification/guard
+npm ci --ignore-scripts --no-audit --no-fund
+python3 check_models.py
+```
+
+The checker pins Quint 0.32.0 and checks the observed TLC 2.19 and Apalache
+0.56.1 output. Its temporary files and logs are discarded when it exits. The
+`guard-models` CI job runs the same command on pull requests and `main`.
+
+The model holds callback outcomes fixed for one decision and assumes a total
+preorder. A coordinated change to live input fields and their snapshot, or a
+jump between otherwise reachable states, can escape its state invariants and
+state-count check. The model does not prove that `Guard.decide` refines these
+transitions, that consumer callbacks remain stable or trustworthy, or that
+authorization witnesses stay valid across actions or time. The executable
+API matrix above and this model check different, bounded claims; together
+they do not constitute a security certification.
