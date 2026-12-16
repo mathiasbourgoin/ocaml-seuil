@@ -89,3 +89,15 @@
  (name grant_issuance_matrix)
  (modules grant_issuance_matrix)
  (libraries seuil alcotest))
+
+(test
+ (package seuil)
+ (name guard_role_matrix)
+ (modules guard_role_matrix)
+ (libraries seuil alcotest))
+
+(test
+ (package seuil)
+ (name guard_comparator_gap)
+ (modules guard_comparator_gap)
+ (libraries seuil alcotest))
