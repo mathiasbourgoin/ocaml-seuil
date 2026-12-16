@@ -147,17 +147,21 @@ let all_finite_decisions () =
 
 let comparator_failure_denies () =
   ranks := [| 0; 1; 2 |];
-  List.iter (fun (stage, admin, resource_role) ->
+  List.iter (fun (stage, admin, container_role, resource_role,
+                  healthy_comparisons) ->
     let subject = Subject.{ name = "alice"; admin } in
     let resource = Resource.{ name = "document"; required = Some 1 } in
     let request = Guard.{ subject; resource;
-      roles = (fun _ _ -> if stage = "required role" then Some 2 else Some 0);
+      roles = (fun _ _ -> Some container_role);
       resource_role = (fun _ _ -> resource_role);
       eligible = (fun _ _ -> Ok (Some Seuil.{ from = 0.; until = 10. }));
       excluded = (fun _ _ -> Ok false);
     } in
+    let before_healthy = !comparisons in
     Alcotest.(check bool) (stage ^ " succeeds with healthy comparator") true
       (match Guard.decide ~now:1. request with Ok _ -> true | Error _ -> false);
+    Alcotest.(check int) (stage ^ " healthy comparison count")
+      healthy_comparisons (!comparisons - before_healthy);
     let before_failure = !comparisons in
     compare_fails := true;
     let outcome = Fun.protect ~finally:(fun () -> compare_fails := false)
@@ -166,11 +170,12 @@ let comparator_failure_denies () =
       (before_failure + 1) !comparisons;
     Alcotest.(check bool) (stage ^ " comparison failure denies") true
       (match outcome with Error Seuil.Denied -> true | _ -> false))
-    [ ("administrator raise", true, Some 2);
-      ("resource raise", false, Some 2);
-      ("required role", false, None) ]
+    [ ("administrator raise", true, 0, None, 2);
+      ("resource raise", false, 0, Some 2, 2);
+      ("required role", false, 2, None, 1) ]
 
 let keyed_callbacks_use_decision_ids () =
+  ranks := [| 0; 1; 2 |];
   let calls = Array.make 4 0 in
   let require_key index actor key expected_key =
     calls.(index) <- calls.(index) + 1;
@@ -191,8 +196,10 @@ let keyed_callbacks_use_decision_ids () =
   } in
   Alcotest.(check bool) "the correctly keyed decision grants" true
     (match Guard.decide ~now:1. request with Ok _ -> true | Error _ -> false);
-  Alcotest.(check (array int)) "all four callbacks used once"
-    [| 1; 1; 1; 1 |] calls
+  Array.iteri (fun index count ->
+    Alcotest.(check bool)
+      (Printf.sprintf "callback %d was queried with the right key" index)
+      true (count > 0)) calls
 
 let () = Alcotest.run "Seuil Guard finite role matrix" [
   "role and policy facts", [

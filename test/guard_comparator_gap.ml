@@ -38,19 +38,17 @@ module Ascending_guard = Seuil.Guard (Subject) (Ascending_resource) ()
 let validated_order_does_not_bind_guard () =
   Alcotest.(check bool) "the declared ascending order validates" true
     (match Ordering.validated with Ok _ -> true | Error _ -> false);
+  let roles _ _ = Some 0 in
+  let resource_role _ _ = None in
+  let eligible _ _ = Ok (Some Seuil.{ from = 0.; until = 10. }) in
+  let excluded _ _ = Ok false in
   let request = Guard.{ subject = "alice"; resource = ();
-    roles = (fun _ _ -> Some 0);
-    resource_role = (fun _ _ -> None);
-    eligible = (fun _ _ -> Ok (Some Seuil.{ from = 0.; until = 10. }));
-    excluded = (fun _ _ -> Ok false);
+    roles; resource_role; eligible; excluded;
   } in
   Alcotest.(check bool) "reversed Guard comparator grants role 0 for role 2" true
     (match Guard.decide ~now:1. request with Ok _ -> true | Error _ -> false);
   let ascending_request = Ascending_guard.{ subject = "alice"; resource = ();
-    roles = (fun _ _ -> Some 0);
-    resource_role = (fun _ _ -> None);
-    eligible = (fun _ _ -> Ok (Some Seuil.{ from = 0.; until = 10. }));
-    excluded = (fun _ _ -> Ok false);
+    roles; resource_role; eligible; excluded;
   } in
   Alcotest.(check bool) "ascending Guard comparator denies the same facts" true
     (match Ascending_guard.decide ~now:1. ascending_request with
