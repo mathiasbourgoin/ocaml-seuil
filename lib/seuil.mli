@@ -102,7 +102,13 @@
     this fixed order and no other: temporal eligibility, then exclusions,
     then role comparison. The global administrative flag is an input to the
     third stage alone — it raises the effective container role and nothing
-    else — so it cannot bypass an active exclusion at the second.
+    else — so it cannot bypass an active exclusion at the second. The guard
+    reads the subject and resource identifiers, container, required role and
+    administrator flag once before those stages. A callback that changes the
+    subject or resource afterward cannot change the recorded values used by
+    this decision. These reads are sequential, not atomic; mutable interiors
+    of identifier and role values, and the caller's policy functions, are
+    outside this guarantee.
 
     Temporal eligibility and exclusions are read through
     {!Guard.request}'s [eligible] and [excluded] fields, which the caller
@@ -1797,7 +1803,10 @@ module type SUBJECT = sig
   type id
   (** How a subject is named. The guard looks a subject's roles up by this, so
       it is part of the pair the guard is instantiated over rather than a
-      detail of the consumer's own storage. *)
+      detail of the consumer's own storage. The generic API does not make
+      mutable identifier values immutable; a callback can retain and mutate
+      an identifier after a decision. Consumers needing a stable authorization
+      witness must choose immutable identifier values. *)
 
   val id : t -> id
   (** The subject's identifier. *)
@@ -1818,7 +1827,9 @@ module type RESOURCE = sig
 
   type id
   (** How a resource is named. A proof names the resource it was granted on by
-      this, which is what an audit record and a route hold on to. *)
+      this, which is what an audit record and a route hold on to. As with
+      {!SUBJECT.id}, the generic API does not prevent mutation of the value
+      itself after it has been passed to a callback. *)
 
   type container_id
   (** How the container a resource belongs to is named — an organisation, in
@@ -2637,7 +2648,10 @@ module Guard (S : SUBJECT) (R : RESOURCE) () : sig
       [Marshal], [Obj.magic] and the unsafe stdlib ([Bytes.unsafe_*],
       [Array.unsafe_*], [Obj.*] beyond [Obj.magic] itself) are outside the
       trust boundary; no OCaml
-      library can defend against them and none is claimed here. *)
+      library can defend against them and none is claimed here. The proof
+      contains the same identifier values passed to the request callbacks.
+      Its abstraction prevents construction through this interface but cannot
+      prevent a callback from mutating an identifier value it kept. *)
 
   type request = {
     subject : S.t;  (** who is acting *)
@@ -2712,6 +2726,15 @@ module Guard (S : SUBJECT) (R : RESOURCE) () : sig
       when the resource names none. An active exclusion denies before the
       role stage is ever reached, so a raised role can never outrun it.
 
+      Before calling any of those storage callbacks, the guard obtains each
+      subject and resource description once: subject and resource identifiers,
+      container identifier, required role and administrator flag. All three
+      stages and the returned witness use those same values. This prevents a
+      callback from changing the recorded results between lookups. The reads
+      are sequential, not an atomic view of a concurrently changing request;
+      the guard does not copy the internals of identifier or role values or
+      make policy callbacks and their backing stores immutable.
+
       The effective role is computed monotonically: the
       container role ([request.roles]), raised to
       {!RESOURCE.administrative_role} when the subject carries the global
@@ -2778,7 +2801,13 @@ module Guard (S : SUBJECT) (R : RESOURCE) () : sig
       issued to; the request's acting subject is the one [proof] was granted
       to; and the decision itself grants. Each of those four is removed by a
       driven mutation in the suite. A raise out of [issuance], [resource_name]
-      or {!SUBJECT.id} is a refusal too.
+      or a subject or resource description accessor is a refusal too. A
+      raising {!RESOURCE.compare_role} in either the prechecks or fresh
+      decision is also a refusal.
+
+      The issuance prechecks and its fresh decision use one description of
+      the request. A [resource_name] callback changing a mutable resource
+      afterward cannot make the fresh decision use a weaker classification.
 
       Generates a fresh random secret — from the same private CSPRNG
       generator {!module:Challenge}'s own issuance already reads, never a

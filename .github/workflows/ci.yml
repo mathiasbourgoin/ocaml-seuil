@@ -38,6 +38,7 @@ jobs:
           opam exec -- ./_build/default/mutation/check_mutation.exe --self-check
           opam exec -- ./_build/default/mutation/check_mutation.exe --tier per-change --project .
       - run: opam exec -- python3 verification/grant/check_code_mutations.py
+      - run: opam exec -- python3 verification/guard/check_description_mutations.py
       - run: opam exec -- python3 verification/rollback/check_code_mutations.py
       - run: opam exec -- python3 verification/challenge/check_code_mutations.py
 

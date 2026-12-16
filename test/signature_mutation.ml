@@ -170,11 +170,11 @@ let denial_cause_revealed =
         };
         {
           file = implementation_path;
-          find = "    else Error (denial (denial_cause request))\n";
+          find = "    else Error (denial (denial_cause description))\n";
           replace =
-            "    else if Option.is_none (R.required_role request.resource) then\n\
+            "    else if Option.is_none description.required_role then\n\
             \      Error Unclassified_resource\n\
-            \    else Error (denial (denial_cause request))\n";
+            \    else Error (denial (denial_cause description))\n";
         };
       ];
     forges =
@@ -543,10 +543,10 @@ let flag_short_circuits_the_decision =
       [
         {
           file = implementation_path;
-          find = "  let granted request =\n";
+          find = "  let granted request description =\n";
           replace =
-            "  let granted request =\n\
-            \    if S.is_global_administrator request.subject then true\n\
+            "  let granted request description =\n\
+            \    if description.global_administrator then true\n\
             \    else\n";
         };
       ];
@@ -1690,20 +1690,20 @@ let exclusion_stage_reordered_after_role_comparison =
           find =
             "      if not (eligible_at ~now record) then Error (denial Reason.Ineligible_grant)\n\
             \      else (\n\
-            \        match is_excluded request with\n\
+            \        match is_excluded request description with\n\
             \        | Error Storage_unavailable -> Error Denied\n\
             \        | Ok true -> Error (denial Reason.Excluded_subject)\n\
-            \        | Ok false -> decide_by_role request)\n";
+            \        | Ok false -> decide_by_role request description)\n";
           replace =
             "      if not (eligible_at ~now record) then Error (denial Reason.Ineligible_grant)\n\
             \      else (\n\
-            \        match decide_by_role request with\n\
+            \        match decide_by_role request description with\n\
             \        | Ok _ as granted -> granted\n\
             \        | Error _ -> (\n\
-            \          match is_excluded request with\n\
+            \          match is_excluded request description with\n\
             \          | Error Storage_unavailable -> Error Denied\n\
             \          | Ok true -> Error (denial Reason.Excluded_subject)\n\
-            \          | Ok false -> decide_by_role request))\n";
+            \          | Ok false -> decide_by_role request description))\n";
         };
       ];
     drives = exclusion_stage_reordered_after_role_comparison_driver;
@@ -3433,11 +3433,8 @@ let guard_description_barrier_removed =
     removes =
       [
         { file = implementation_path;
-          find = "  let decide ~now request =\n    try\n";
-          replace = "  let decide ~now request =\n" };
-        { file = implementation_path;
-          find = "        | Ok false -> decide_by_role request)\n    with _ -> Error Denied\n\n  let subject_id proof";
-          replace = "        | Ok false -> decide_by_role request)\n\n  let subject_id proof" };
+          find = "  let decide ~now request =\n    try decide_described ~now request (describe request)\n    with _ -> Error Denied\n";
+          replace = "  let decide ~now request =\n    decide_described ~now request (describe request)\n" };
       ];
     drives =
       {ocaml|

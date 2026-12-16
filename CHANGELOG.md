@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Read each subject and resource description once before Guard policy lookups
+  and reuse those results in the decision and enrolment grant prechecks. These
+  accessor calls are now eager; issuance precheck exceptions deny. The reads
+  are sequential and do not freeze mutable identifier or role values or the
+  caller's policy callbacks.
 - Require a typed grant insertion result and a confirmed top-level commit before
   returning an enrolment grant secret. This changes the
   `ENROLMENT_GRANT_STORAGE` signature for consumers.

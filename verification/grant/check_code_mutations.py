@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require eleven compiling removals of grant safeguards to fail public tests."""
+"""Require compiling removals of grant safeguards to fail public tests."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parents[2]
 TEST_TARGETS = {
     "grant_issuance_atomicity": "test/grant_issuance_atomicity.exe",
+    "grant_issuance_matrix": "test/grant_issuance_matrix.exe",
     "grant_issuance_commit_failure": "test/grant_issuance_commit_failure.exe",
     "grant_shared_connection": "id_store/test/grant_shared_connection.exe",
     "grant_sql_prearm": "id_store/test/grant_sql_prearm.exe",
@@ -33,14 +34,34 @@ class Mutation:
 
 
 MUTATIONS = (
+    Mutation("issuance-admin-classification-removed", "lib/seuil.ml",
+             "  let requires_administrative_role description =\n    match description.required_role with\n    | Some role -> R.compare_role role R.administrative_role = 0",
+             "  let requires_administrative_role description =\n    match description.required_role with\n    | Some _ -> true",
+             "grant_issuance_matrix", "prefix:FAIL issuance mask ",
+             "old proof and current policy", 0),
+    Mutation("issuance-name-check-removed", "lib/seuil.ml",
+             "&& names_grant_of ~resource_name ~subject description",
+             "&& true",
+             "grant_issuance_matrix", "prefix:FAIL issuance mask ",
+             "old proof and current policy", 0),
+    Mutation("issuance-proof-holder-check-removed", "lib/seuil.ml",
+             "&& holds_proof proof description",
+             "&& true",
+             "grant_issuance_matrix", "prefix:FAIL issuance mask ",
+             "old proof and current policy", 0),
+    Mutation("issuance-fresh-decision-removed", "lib/seuil.ml",
+             "match (try decide_described ~now request description with _ -> Error Denied) with",
+             "match Ok { granted_to = description.subject_id; granted_on = description.resource_id } with",
+             "grant_issuance_matrix", "prefix:FAIL issuance mask ",
+             "old proof and current policy", 0),
     Mutation("insert-error-accepts", "lib/seuil.ml",
-             "                | Error Storage_unavailable -> Error Denied\n              with _ -> Error Denied",
-             "                | Error Storage_unavailable -> Ok secret\n              with _ -> Error Denied",
+             "                    | Ok () -> Ok secret\n                    | Error Storage_unavailable -> Error Denied\n                  with _ -> Error Denied",
+             "                    | Ok () -> Ok secret\n                    | Error Storage_unavailable -> Ok secret\n                  with _ -> Error Denied",
              "grant_issuance_atomicity", "insert refusal cannot return a secret",
              "store fault boundary", 1),
     Mutation("transaction-raises-out", "lib/seuil.ml",
-             "            | Error Storage_unavailable -> Error Denied\n          with _ -> Error Denied))",
-             "            | Error Storage_unavailable -> Error Denied\n          with _ -> raise Exit))",
+             "                | Error Storage_unavailable -> Error Denied\n              with _ -> Error Denied)",
+             "                | Error Storage_unavailable -> Error Denied\n              with _ -> raise Exit)",
              "grant_issuance_atomicity", "[exception] Stdlib.Exit",
              "store fault boundary", 2),
     Mutation("join-uncommitted-owner", "id_store/adapters.ml",
@@ -115,6 +136,13 @@ def failure_line(marker: str) -> str:
     return marker if marker.startswith("[exception] ") else f"FAIL {marker}"
 
 
+def killed_by(marker: str, output: str) -> bool:
+    if marker.startswith("prefix:"):
+        return any(line.startswith(marker.removeprefix("prefix:"))
+                   for line in output.splitlines())
+    return failure_line(marker) in output.splitlines()
+
+
 def main() -> None:
     revision, output = run(SOURCE, "git", "rev-parse", "HEAD")
     if revision:
@@ -150,7 +178,7 @@ def main() -> None:
                 code, output = test(tree, mutation.test,
                                     (mutation.case_group, mutation.case_index))
                 if (code == 0 or "[FAIL]" not in output
-                        or failure_line(mutation.marker) not in output.splitlines()):
+                        or not killed_by(mutation.marker, output)):
                     raise SystemExit(f"SURVIVED {mutation.name}:\n{output[-6000:]}")
             finally:
                 path.write_text(original, encoding="utf-8")
