@@ -12,9 +12,10 @@
     raises: a statement that fails answers a refusal its signature has —
     [None], {!Seuil.Non_atomic_storage}, {!Seuil.Storage_unavailable},
     {!Seuil.Not_consumed} or an [Error] — and never a success; the one
-    exception is an [atomically] whose [COMMIT] fails, which answers its
-    closure's own result with nothing written, as {!Redemptions.failure}
-    tells. *)
+    exception is [Redemptions.atomically]: its failed [COMMIT] can answer
+    the closure's own result, with the failure available through
+    {!Redemptions.failure}. [Enrolment_grants.committed_atomically] instead
+    refuses to report success until its own [COMMIT] succeeds. *)
 
 val digest_bytes : Seuil.token_digest -> string
 (** [digest_bytes d] is the 32 bytes of [d], the raw SHA-256 of the secret
@@ -128,15 +129,18 @@ module Enrolment_grants : sig
     method_:string ->
     expires_at:string option ->
     (unit, Connection.error) result
-  (** [add] is [insert] that says whether the row was written: [insert]'s
-      signature answers [unit], so a failed [insert] is told only by
-      {!failure}. *)
+  (** [add] writes to [main.enrolment_grants] and reads the exact digest,
+      subject, method, expiry and unredeemed flag back in the same transaction.
+      A temp-table shadow or a trigger that removes or changes the row is a
+      typed failure. [add] preserves the concrete {!Connection.error};
+      [insert] maps it to [Storage_unavailable]. *)
 
   val failure : t -> Connection.error option
-  (** [failure t] is what failed since the last [atomically] or [insert]
-      on [t] began: a transaction not begun or not committed, as
-      {!Redemptions.failure}, or an [insert] that wrote nothing; [None] when
-      nothing did. *)
+  (** [failure t] is a best-effort diagnostic of a recent transaction,
+      insert or consume error on [t]. A later operation can clear or replace
+      it; callers must decide from the operation's typed result instead.
+      [committed_atomically] returns [Error Storage_unavailable] for a
+      transaction error rather than returning its closure's success. *)
 end
 (** [consume_enrolment_grant] is the guarded [UPDATE ... SET redeemed = 1
     WHERE grant_hash = ? AND redeemed = 0], handing back the stored subject,

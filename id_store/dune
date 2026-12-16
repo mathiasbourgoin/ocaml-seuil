@@ -77,6 +77,7 @@
   seuil_id_client_registry
   digestif
   mtime
+  threads
   unix
   mirage-crypto-rng
   mirage-crypto-ec

@@ -208,22 +208,50 @@ module Enrolment_grants = struct
   let connect = connect
   let connection store = store.c
   let failure store = store.failure
-  let atomically = atomically
+  let atomically store f =
+    if store.refusing then Error Seuil.Storage_unavailable
+    else (
+      store.failure <- None;
+      match Connection.joined store.c (fun () -> f store) with
+      | Ok result -> Ok result
+      | Error error -> store.failure <- Some error; Error Seuil.Storage_unavailable)
+
+  let committed_atomically store f =
+    if store.refusing then Error Seuil.Storage_unavailable
+    else (
+      store.failure <- None;
+      match Connection.immediate store.c (fun () -> f store) with
+      | Ok result -> Ok result
+      | Error error -> store.failure <- Some error; Error Seuil.Storage_unavailable)
+
+  let confirm_inserted_grant c key ~subject ~method_ ~expires_at =
+    let* rows =
+      Connection.select c
+        "SELECT subject, method, expires_at, redeemed FROM main.enrolment_grants WHERE grant_hash = ?1"
+        [ Blob key ] in
+    match rows with
+    | [ [ Some actual_subject; Some actual_method; actual_expiry; Some "0" ] ]
+      when actual_subject = subject && actual_method = method_
+        && actual_expiry = expires_at -> Ok ()
+    | _ -> Error (Sqlite "the inserted enrolment grant row did not read back")
 
   let add store ~digest ~subject ~method_ ~expires_at =
     if store.refusing then Error (Sqlite "the transaction could not begin")
     else
+      let key = digest_bytes digest in
       write store.c (fun () ->
-          changed_one store.c
-            "INSERT INTO enrolment_grants (grant_hash, subject, method, expires_at) VALUES (?1, ?2, ?3, ?4)"
-            [ Blob (digest_bytes digest); Text subject; Text method_;
-              (match expires_at with Some raw -> Text raw | None -> Null) ])
+          let* () =
+            changed_one store.c
+              "INSERT INTO main.enrolment_grants (grant_hash, subject, method, expires_at) VALUES (?1, ?2, ?3, ?4)"
+              [ Blob key; Text subject; Text method_;
+                (match expires_at with Some raw -> Text raw | None -> Null) ] in
+          confirm_inserted_grant store.c key ~subject ~method_ ~expires_at)
 
   let insert store ~digest ~subject ~method_ ~expires_at =
     if not store.refusing then store.failure <- None;
     match add store ~digest ~subject ~method_ ~expires_at with
-    | Ok () -> ()
-    | Error e -> store.failure <- Some e
+    | Ok () -> Ok ()
+    | Error e -> store.failure <- Some e; Error Seuil.Storage_unavailable
 
   let consume_enrolment_grant store digest =
     let key = digest_bytes digest in

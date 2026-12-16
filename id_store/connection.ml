@@ -5,8 +5,10 @@ type captured_primary = { exception_ : exn; backtrace : Printexc.raw_backtrace }
 type t = {
   db : Sqlite3.db;
   owner : Domain.id;
+  owner_thread : int;
   mutable closed : bool;
   mutable observer : string -> unit;
+  mutable busy : bool;
   mutable in_transaction : bool;
   busy_timeout_ms : int;
   deadline : ((unit -> Mtime.t) * Mtime.t) option;
@@ -18,6 +20,8 @@ type error =
   | Pragma_mismatch of { pragma : string; expected : string; actual : string }
   | Unknown_pragma of string
   | Foreign_domain
+  | Foreign_thread
+  | Reentrant
   | Closed
   | Deadline
   | Sqlite of string
@@ -49,11 +53,15 @@ let error_message = function
     Printf.sprintf "PRAGMA %s reads back %S, not %S: connection refused" pragma actual expected
   | Unknown_pragma name -> Printf.sprintf "PRAGMA %s is not one connection setup fixes" name
   | Foreign_domain -> "the connection was used from a domain other than the one that opened it"
+  | Foreign_thread -> "the connection was used from a thread other than the one that opened it"
+  | Reentrant -> "the connection was re-entered while an operation was in progress"
   | Closed -> "the connection is closed"
   | Deadline -> "the original operation budget is exhausted"
   | Sqlite reason -> "SQLite: " ^ reason
 
-let owned_here t = Domain.self () = t.owner
+let same_domain t = Domain.self () = t.owner
+let same_thread t = Thread.id (Thread.self ()) = t.owner_thread
+let owned_here t = same_domain t && same_thread t
 let budget_exhausted t = match t.deadline with
   |None->false
   |Some(now,deadline)->let sampled=now() in
@@ -64,21 +72,25 @@ let exhausted_lock t =
   && budget_exhausted t
 
 let with_handle ?(check_primary=true) t f =
-  if not (owned_here t) then Error Foreign_domain
+  if not (same_domain t) then Error Foreign_domain
+  else if not (same_thread t) then Error Foreign_thread
   else if t.closed then Error Closed
+  else if t.busy then Error Reentrant
   else
-    let outcome = match f t.db with
-      | Error (Sqlite _) when check_primary && exhausted_lock t -> `Result (Error Deadline)
-      | result -> `Result result
-      | exception (Sys.Break | Out_of_memory as fatal) -> `Fatal fatal
-      | exception e -> `Result (if check_primary && exhausted_lock t then
-          Error Deadline else Error (Sqlite (Printexc.to_string e))) in
-    match (if check_primary then !(t.clock_primary) else None) with
-    | Some primary -> Foreign_primary.propagate primary
-    | None -> (match outcome with `Result result -> result | `Fatal fatal -> raise fatal)
+    (t.busy <- true;
+     Fun.protect ~finally:(fun () -> t.busy <- false) (fun () ->
+       let outcome = match f t.db with
+         | Error (Sqlite _) when check_primary && exhausted_lock t -> `Result (Error Deadline)
+         | result -> `Result result
+         | exception (Sys.Break | Out_of_memory as fatal) -> `Fatal fatal
+         | exception e -> `Result (if check_primary && exhausted_lock t then
+             Error Deadline else Error (Sqlite (Printexc.to_string e))) in
+       match (if check_primary then !(t.clock_primary) else None) with
+       | Some primary -> Foreign_primary.propagate primary
+       | None -> (match outcome with `Result result -> result | `Fatal fatal -> raise fatal)))
 
 (* A statement, seen by the observer before it runs. *)
-let with_statement t sql f = with_handle t (fun db ->
+let with_statement ?(notify=true) t sql f = with_handle t (fun db ->
   let available=if sql="ROLLBACK" then true else match t.deadline with
     |None->true
     |Some(now,deadline)->
@@ -89,7 +101,7 @@ let with_statement t sql f = with_handle t (fun db ->
           if not(String.starts_with ~prefix:"PRAGMA busy_timeout" sql) then
             Sqlite3.busy_timeout db (min t.busy_timeout_ms remaining);
           true)) in
-  if not available then Error Deadline else (t.observer sql;f db))
+  if not available then Error Deadline else (if notify then t.observer sql; f db))
 
 (* Transfer the already validated startup handle to a long-lived service. The
    original remains bounded and unusable after transfer; ordinary opens never
@@ -104,11 +116,16 @@ let release_startup_deadline t =
         Sqlite3.busy_timeout db t.busy_timeout_ms;
         if budget_exhausted t then Error Deadline
         else (
-          let service = { t with deadline = None; closed = false } in
+          let service = { t with deadline = None; closed = false; busy = false } in
           t.closed <- true;
           Ok service))
 
-let observe t f = t.observer <- f
+let observe t f =
+  if not (same_domain t) then Error Foreign_domain
+  else if not (same_thread t) then Error Foreign_thread
+  else if t.closed then Error Closed
+  else if t.busy then Error Reentrant
+  else (t.observer <- f; Ok ())
 
 let failed db rc = Error (Sqlite (Sqlite3.Rc.to_string rc ^ ": " ^ Sqlite3.errmsg db))
 
@@ -120,8 +137,11 @@ let rows db sql =
 
 let query t sql = with_statement t sql (fun db -> rows db sql)
 
-let exec t sql =
-  with_statement t sql (fun db -> match Sqlite3.exec db sql with Sqlite3.Rc.OK -> Ok () | rc -> failed db rc)
+let exec_statement ?(notify=true) t sql =
+  with_statement ~notify t sql (fun db -> match Sqlite3.exec db sql with Sqlite3.Rc.OK -> Ok () | rc -> failed db rc)
+
+let exec t sql = exec_statement t sql
+let rollback t = exec_statement ~notify:false t "ROLLBACK"
 
 type value = Int of int | Int64 of int64 | Real of float | Text of string | Blob of string | Null
 
@@ -181,7 +201,7 @@ let run t sql values =
 let select t sql values = with_statement t sql (fun db -> prepared db sql values (fun stmt -> stepped db stmt []))
 
 let rolled_back t e =
-  ignore (exec t "ROLLBACK");
+  ignore (rollback t);
   Error e
 
 type transaction_failure = Before_begin of error | After_begin of error
@@ -195,13 +215,13 @@ let immediate_classified ?(before_commit=(fun () -> Ok ())) t f =
       try
       match f () with
       | Ok v -> (match before_commit () with
-        | Error r -> (match exec t "ROLLBACK" with Ok () -> Ok (Error r) | Error e -> Error (After_begin e))
+        | Error r -> (match rollback t with Ok () -> Ok (Error r) | Error e -> Error (After_begin e))
         | Ok () -> (match exec t "COMMIT" with Ok () -> Ok (Ok v) | Error e -> Result.map_error (fun error -> After_begin error) (rolled_back t e)))
-      | Error r -> ( match exec t "ROLLBACK" with Ok () -> Ok (Error r) | Error e -> Error (After_begin e))
+      | Error r -> ( match rollback t with Ok () -> Ok (Error r) | Error e -> Error (After_begin e))
       with
       | (Sys.Break | Out_of_memory as fatal) ->
         (* Best-effort rollback must not replace the original fatal identity. *)
-        (try ignore (exec t "ROLLBACK") with Sys.Break | Out_of_memory -> ());
+        (try ignore (rollback t) with Sys.Break | Out_of_memory -> ());
         raise fatal
       | e -> Result.map_error (fun error -> After_begin error) (rolled_back t (Sqlite (Printexc.to_string e)))
     ))
@@ -294,7 +314,7 @@ let inspect ?(busy_timeout_ms=5000) ?deadline path f =
   | exception e -> Error (Open_failed (Printexc.to_string e))
   | db -> (
     let deadline, primary = protected_deadline deadline in
-    let t = { db; owner = Domain.self (); closed = false; observer = ignore; in_transaction = false;busy_timeout_ms;deadline;clock_primary=primary } in
+    let t = { db; owner = Domain.self (); owner_thread = Thread.id (Thread.self ()); closed = false; observer = ignore; busy = false; in_transaction = false;busy_timeout_ms;deadline;clock_primary=primary } in
     opened_result t primary (fun () ->
     let looked =
       match each (exec t) [ "PRAGMA busy_timeout = "^string_of_int busy_timeout_ms; "PRAGMA query_only = ON" ] with
@@ -315,7 +335,7 @@ let open_ ?(busy_timeout_ms=5000) ?deadline path =
   | exception e -> Error (Open_failed (Printexc.to_string e))
   | db -> (
     let deadline, primary = protected_deadline deadline in
-    let t = { db; owner = Domain.self (); closed = false; observer = ignore; in_transaction = false;busy_timeout_ms;deadline;clock_primary=primary } in
+    let t = { db; owner = Domain.self (); owner_thread = Thread.id (Thread.self ()); closed = false; observer = ignore; busy = false; in_transaction = false;busy_timeout_ms;deadline;clock_primary=primary } in
     opened_result t primary (fun () -> match set_up t with
     | Ok () -> Ok t
     | Error e ->
@@ -328,7 +348,7 @@ let open_for_provision ?(busy_timeout_ms=5000) ?deadline path =
   | exception _ -> Error(Open_failed "provisioning open refused")
   | db ->
     let deadline, primary = protected_deadline deadline in
-    let t = {db;owner=Domain.self();closed=false;observer=ignore;
+    let t = {db;owner=Domain.self();owner_thread=Thread.id (Thread.self ());closed=false;observer=ignore;busy=false;
       in_transaction=false;busy_timeout_ms;deadline;clock_primary=primary} in
     (* These are connection-local. Do not select WAL or mutate the header before
        the store's authoritative empty predicate in its immediate transaction. *)

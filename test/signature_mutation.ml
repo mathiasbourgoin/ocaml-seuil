@@ -3202,8 +3202,10 @@ module Grants_store = struct
   type t = (Seuil.token_digest, Seuil.enrolment_grant) Hashtbl.t
   let insert (table : t) ~digest ~subject ~method_ ~expires_at =
     Hashtbl.replace table digest
-      { Seuil.enrolment_grant_subject = subject; enrolment_grant_method = method_; enrolment_grant_expires_at = expires_at }
-  let atomically (table : t) f = f table
+      { Seuil.enrolment_grant_subject = subject; enrolment_grant_method = method_; enrolment_grant_expires_at = expires_at };
+    Ok ()
+  let atomically (table : t) f = Ok (f table)
+  let committed_atomically (table : t) f = Ok (f table)
   let consume_enrolment_grant (table : t) digest = Hashtbl.find_opt table digest
 end
 

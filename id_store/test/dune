@@ -1,0 +1,11 @@
+(test
+ (package seuil-id)
+ (name grant_shared_connection)
+ (modules grant_shared_connection)
+ (libraries seuil seuil-id.store alcotest unix threads))
+
+(test
+ (package seuil-id)
+ (name grant_sql_prearm)
+ (modules grant_sql_prearm)
+ (libraries seuil seuil-id.store alcotest unix threads))
