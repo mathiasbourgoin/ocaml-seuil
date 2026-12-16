@@ -1,11 +1,14 @@
 (** The {!Seuil.ENROLMENT_GRANT_STORAGE} conformance kit.
 
-    A consumer's enrolment-grant store is conformant exactly when every case
-    of [Make (Fixture)] passes. The rollback cases make
+    A consumer can run [Make (Fixture)] to check the named storage properties.
+    Passing every case is evidence for those cases, not a proof of every
+    possible execution or of durability under a power loss. The rollback
+    cases make
     {!Seuil.ENROLMENT_GRANT_STORAGE.atomically}'s closure fail after a
     consumption, and after an insertion, then look from a second connection
-    for anything left behind; the race case opens one connection per
-    contender. *)
+    for anything left behind. The committed transaction case checks that a
+    newly issued grant cannot join an enclosing transaction. The race case
+    opens one connection per contender. *)
 
 module type FIXTURE = sig
   type database
@@ -41,6 +44,21 @@ module Make (Fixture : FIXTURE) : sig
   val failed_closure_rolls_back_the_insertion : unit -> unit
   (** A grant inserted inside a closure that then returns [Error] is not
       found from another connection. *)
+
+  val committed_refuses_enclosing_transaction : unit -> unit
+  (** {!Seuil.ENROLMENT_GRANT_STORAGE.committed_atomically} reports a typed
+      refusal when a transaction already owns the store, rather than
+      returning a successful grant that the outer owner can later undo. *)
+
+  val committed_success_is_visible_from_another_connection : unit -> unit
+  (** A successful strict transaction is visible from a new connection. *)
+
+  val committed_error_rolls_back_the_insertion : unit -> unit
+  (** A closure error in a strict transaction removes its insertion. *)
+
+  val committed_exception_rolls_back_the_insertion : unit -> unit
+  (** A raised closure error in a strict transaction returns a typed storage
+      error and removes its insertion. *)
 
   val concurrent_consumptions_on_separate_connections : rounds:int -> unit -> unit
   (** Over [rounds] rounds, two contenders, each on its own connection and

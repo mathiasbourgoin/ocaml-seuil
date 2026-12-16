@@ -8,12 +8,11 @@
     others are per handle, which is why every connection sets all five for
     itself.
 
-    A connection belongs to the domain that opened it. The SQLite handle
+    A connection belongs to the domain and thread that opened it. The SQLite handle
     never leaves this module — no signature here names the binding, and
-    every operation on a connection is one of the functions below — and each
-    of them refuses a use from any other domain with {!Foreign_domain}
-    before the handle is reached, so a handle is never shared across
-    domains: a second domain opens a connection of its own.
+    every SQL operation refuses use from any other domain or thread before
+    the handle is reached, so concurrent systhreads cannot exchange a
+    transaction on one handle. Each worker opens its own connection.
 
     Ordinary SQLite exceptions are returned as {!Sqlite} or {!Open_failed}.
     [Sys.Break] and [Out_of_memory] are not ordinary refusal results: callback
@@ -21,7 +20,7 @@
     attempts rollback and always resets its joined-transaction marker. *)
 
 type t
-(** An open connection: one SQLite handle and the domain that owns it. *)
+(** An open connection: one SQLite handle and the domain and thread that own it. *)
 
 module Foreign_primary : sig
   type t
@@ -45,6 +44,8 @@ type error =
   | Unknown_pragma of string
       (** {!read_pragma} was asked for a pragma setup does not fix *)
   | Foreign_domain  (** the connection was used from a domain other than its owner *)
+  | Foreign_thread  (** the connection was used from a thread other than its owner *)
+  | Reentrant  (** a callback tried to use the same connection during an operation *)
   | Closed  (** the connection was used after {!close} *)
   | Deadline (** the optional original budget is exhausted, including less
                  than one usable millisecond after a SQLite lock refusal;
@@ -71,7 +72,7 @@ val open_ : ?busy_timeout_ms:int -> ?deadline:((unit -> Mtime.t) * Mtime.t) -> s
     handle of its own, fixes {!pragmas} and reads every one back. It answers
     [Pragma_mismatch] for a database that
     cannot hold them: [":memory:"] reads [journal_mode] back as [memory].
-    The connection belongs to the calling domain. Optional busy timeout is
+    The connection belongs to the calling domain and systhread. Optional busy timeout is
     bounded0..5000ms (default5000). An optional original monotonic deadline
     is checked before each SQL, including setup, with remaining time sampled
     afresh to narrow lock waiting. Expired SQL refuses; owned rollback remains
@@ -82,8 +83,9 @@ val release_startup_deadline : t -> (t, error) result
     after startup validation, before the original deadline and outside a
     transaction. The returned connection has no deadline; the original handle
     is invalidated without closing the transferred SQLite connection. Restore
-    the configured busy timeout. Ordinary deadline-bound operations do not call
-    this function and remain bounded. *)
+    the configured busy timeout. The returned service connection retains the
+    original domain and thread owner. Ordinary deadline-bound operations do
+    not call this function and remain bounded. *)
 
 val read_pragma : t -> string -> (string, error) result
 (** [read_pragma t name] is the value [name] reads back as on [t]'s handle
@@ -115,14 +117,15 @@ val inspect : ?busy_timeout_ms:int -> ?deadline:((unit -> Mtime.t) * Mtime.t) ->
     busy timeout (default5000ms or the explicit bounded override) and
     [query_only=ON], so a statement that would write is an [Sqlite] error —
     and is closed when [f] returns: any later use of it is [Closed]. It
-    belongs to the calling domain like any other. The optional original
+    belongs to the calling domain and systhread like any other. The optional original
     deadline has the same per-statement checks as {!open_}; it cannot renew
     a caller budget. *)
 
 val query : t -> string -> (string option list list, error) result
 (** [query t sql] runs [sql] on [t] and is every row it returned, each as
     its columns' text ([None] for SQL [NULL]), in order: [Foreign_domain]
-    from a domain other than [t]'s owner and [Closed] after {!close}, with
+    from another domain, [Foreign_thread] from another systhread, [Reentrant]
+    from a callback inside an operation, and [Closed] after {!close}, with
     [sql] never run. A [REAL] column's text has seventeen significant
     digits, so [float_of_string] reads back exactly the float stored. This
     legacy [sqlite3_exec] callback is NOT binary-safe: an embedded NUL in a
@@ -189,13 +192,16 @@ val joined : t -> (unit -> ('a, 'e) result) -> (('a, 'e) result, error) result
     is how a write that is a transaction of its own when called alone, like
     an adapter's insertion, becomes one step of an enclosing one. *)
 
-val observe : t -> (string -> unit) -> unit
+val observe : t -> (string -> unit) -> (unit, error) result
 (** [observe t f] has [f] called, from then on, with the SQL text of each
     statement run on [t], before it runs — the text only, never a value
-    bound to it. Replaces any earlier observer. *)
+    bound to it. Replaces any earlier observer. Only the owning thread may
+    install an observer, and it cannot be replaced during an operation.
+    SQL called from an observer is refused as [Reentrant]. Internal rollback
+    bypasses the observer, so a throwing observer cannot block cleanup. *)
 
 val close : t -> (unit, error) result
-(** [close t] closes [t]'s handle, from the owning domain only. Any later
+(** [close t] closes [t]'s handle, from the owning domain and systhread only. Any later
     use of [t] is [Closed]. *)
 
 val error_message : error -> string

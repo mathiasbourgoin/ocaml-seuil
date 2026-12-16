@@ -64,3 +64,28 @@
  (name key_set_smoke)
  (modules key_set_smoke)
  (libraries seuil_id_client unix))
+
+(test
+ (package seuil)
+ (name grant_issuance_atomicity)
+ (modules grant_issuance_atomicity)
+ (libraries seuil alcotest))
+
+(test
+ (package seuil-id)
+ (name grant_issuance_commit_failure)
+ (modules grant_issuance_commit_failure)
+ (libraries seuil seuil-id.store alcotest unix))
+
+(test
+ (package seuil-id)
+ (name observer_ownership)
+ (modules observer_ownership)
+ (libraries seuil-id.store alcotest unix threads mtime.clock.os))
+
+
+(test
+ (package seuil)
+ (name grant_issuance_matrix)
+ (modules grant_issuance_matrix)
+ (libraries seuil alcotest))

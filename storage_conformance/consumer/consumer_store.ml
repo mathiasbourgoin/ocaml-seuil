@@ -186,7 +186,12 @@ end
 module Enrolment_grants = struct
   type t = connection
 
-  let atomically = atomically
+  let atomically connection f =
+    try Ok (atomically connection f) with _ -> Error Seuil.Storage_unavailable
+
+  let committed_atomically connection f =
+    if Option.is_some connection.undo then Error Seuil.Storage_unavailable
+    else atomically connection f
 
   let insert connection ~digest ~subject ~method_ ~expires_at =
     let grant =
@@ -197,10 +202,11 @@ module Enrolment_grants = struct
           enrolment_grant_expires_at = expires_at;
         }
     in
-    locked connection (fun () ->
+    let () = locked connection (fun () ->
         let table = connection.database.grants in
         Hashtbl.replace table digest { grant; grant_redeemed = false };
-        on_undo connection (fun () -> Hashtbl.remove table digest))
+        on_undo connection (fun () -> Hashtbl.remove table digest)) in
+    Ok ()
 
   let consume_enrolment_grant connection digest =
     locked connection (fun () ->

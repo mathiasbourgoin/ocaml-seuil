@@ -2285,7 +2285,9 @@ type enrolment_grant = {
 module type ENROLMENT_GRANT_STORAGE = sig
   type t
 
-  val atomically : t -> (t -> ('a, 'e) result) -> ('a, 'e) result
+  val atomically : t -> (t -> ('a, 'e) result) -> (('a, 'e) result, storage_error) result
+
+  val committed_atomically : t -> (t -> ('a, 'e) result) -> (('a, 'e) result, storage_error) result
 
   val insert :
     t ->
@@ -2293,7 +2295,7 @@ module type ENROLMENT_GRANT_STORAGE = sig
     subject:string ->
     method_:string ->
     expires_at:string option ->
-    unit
+    (unit, storage_error) result
 
   val consume_enrolment_grant : t -> token_digest -> enrolment_grant option
 end
@@ -2398,8 +2400,10 @@ let redeem_enrolment_grant (type g subject cred)
   in
   match Grants.atomically store redeem_atomically with
   | exception _ -> Error Enrolment_grant_registration_failed
-  | Error e -> Error e
-  | Ok new_credential ->
+  | Error Storage_unavailable | Ok (Error Enrolment_grant_registration_failed) ->
+    Error Enrolment_grant_registration_failed
+  | Ok (Error e) -> Error e
+  | Ok (Ok new_credential) ->
     let revocation =
       match old_credential with
       | None -> No_old_credential
@@ -2632,10 +2636,16 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
         | Error denied -> Error denied
         | Ok _ -> (
           try
-            let secret = random_challenge () in
-            let expires_at = now +. ttl in
-            Grants.insert store_value ~digest:(hash_token secret) ~subject ~method_
-              ~expires_at:(Some (Float.to_string expires_at));
-            Ok secret
+            match Grants.committed_atomically store_value (fun transaction ->
+              try
+                let secret = random_challenge () in
+                let expires_at = now +. ttl in
+                match Grants.insert transaction ~digest:(hash_token secret) ~subject ~method_
+                  ~expires_at:(Some (Float.to_string expires_at)) with
+                | Ok () -> Ok secret
+                | Error Storage_unavailable -> Error Denied
+              with _ -> Error Denied) with
+            | Ok result -> result
+            | Error Storage_unavailable -> Error Denied
           with _ -> Error Denied))
 end

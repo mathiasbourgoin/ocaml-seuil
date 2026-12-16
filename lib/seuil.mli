@@ -2446,12 +2446,24 @@ type enrolment_grant = {
 module type ENROLMENT_GRANT_STORAGE = sig
   type t
 
-  val atomically : t -> (t -> ('a, 'e) result) -> ('a, 'e) result
-  (** Runs the closure as one atomic unit, exactly as
-      {!REDEMPTION_STORAGE.atomically} does: an [Error] returned from the
-      closure rolls back every write it made, so a grant consumed by
-      {!val:consume_enrolment_grant} inside a redemption that then fails is
-      still redeemable afterwards. *)
+  val atomically : t -> (t -> ('a, 'e) result) -> (('a, 'e) result, storage_error) result
+  (** [atomically] may join an enclosing transaction. [Ok (Ok value)] then
+      means the closure succeeded, but its writes can still be rolled back by
+      that transaction. A closure error must be propagated to the owner of
+      the enclosing transaction so it can roll back all writes. Outside an
+      enclosing transaction, [Ok (Ok value)] means the commit succeeded.
+      [Error Storage_unavailable] means the store could not confirm a
+      successful transaction, including a failed begin or commit. A caller
+      must not release a new grant secret on either error shape. *)
+
+  val committed_atomically : t -> (t -> ('a, 'e) result) -> (('a, 'e) result, storage_error) result
+  (** Unlike [atomically], refuses to join an enclosing transaction. [Ok
+      (Ok value)] means the closure's writes committed before this call
+      returned. [Ok (Error reason)] means they were rolled back. [Error
+      Storage_unavailable] means the store cannot confirm a commit, including
+      a failed begin or commit. A closure exception must roll back its writes
+      and return [Error Storage_unavailable]. A failed commit with an uncertain
+      durable outcome still needs operator recovery. *)
 
   val insert :
     t ->
@@ -2459,10 +2471,13 @@ module type ENROLMENT_GRANT_STORAGE = sig
     subject:string ->
     method_:string ->
     expires_at:string option ->
-    unit
-  (** [insert store ~digest ~subject ~method_ ~expires_at] persists a new
-      grant row holding exactly these values and an unset redeemed marker.
-      [digest] can only ever have come from {!val:hash_token} — never a
+    (unit, storage_error) result
+  (** [insert store ~digest ~subject ~method_ ~expires_at] reports [Ok ()]
+      only when it accepted a new grant row holding exactly these values and
+      an unset redeemed marker; [Error Storage_unavailable] refuses it.
+      Returning [unit] would let a failed write look like success. The call
+      runs inside {!val:committed_atomically} for issuance, so an error rolls back a
+      partial write. [digest] can only ever have come from {!val:hash_token} — never a
       plaintext (Law #6) — the same abstract, secret-keyed digest
       {!CREDENTIAL_STORAGE.lookup} is keyed on, reused here rather than a
       second near-identical type invented for the same guarantee. *)
@@ -2503,15 +2518,16 @@ type enrolment_grant_error =
       (** The consumed grant is scoped to a different method than the one
           presented at redemption. *)
   | Enrolment_grant_registration_failed
-      (** Registering the new credential returned [Error], or any consumer
-          callback this operation invokes raised instead of returning at
-          all — the same single exception barrier {!val:redeem} already
-          crosses for its own consumer callbacks (Law #5). *)
+      (** Registration returned [Error], a consumer callback raised, or the
+          store could not confirm its transaction. The caller must treat
+          the result as a denial; the precise storage fault is available
+          from a concrete store's diagnostics when it exposes them. *)
 (** Why {!val:redeem_enrolment_grant} refused, as a typed value (Law #5):
-    never a raised exception, and the five causes are never conflated. *)
+    never a raised exception. Distinct authorization refusals remain
+    distinct; storage failures share [Enrolment_grant_registration_failed]. *)
 
 val enrolment_grant_error_message : enrolment_grant_error -> string
-(** The refusal in one sentence, naming which of the four causes applied. *)
+(** The refusal in one sentence, naming the reported cause. *)
 
 type enrolment_revocation =
   | No_old_credential  (** No [old_credential] was given; nothing to revoke. *)
@@ -2777,6 +2793,12 @@ module Guard (S : SUBJECT) (R : RESOURCE) () : sig
       {!module:Challenge}'s own [ttl] is a per-issuance parameter and not a
       constant. It must be finite and strictly positive and [now +. ttl]
       finite; otherwise the result is [Error Denied] and nothing is stored.
+
+      Issuance uses [Grants.committed_atomically] and releases the secret only after
+      both [insert] and the transaction report success. A failed begin or
+      commit, an [insert] error, or a raised callback returns [Error Denied];
+      the transaction contract rolls back a partial insertion. This depends
+      on the consumer's storage implementation honoring that contract.
 
       Total (Law #5): if [Grants.insert] raises, the exception is caught and
       the result is [Error Denied]; it never escapes. [denial] has a single

@@ -18,6 +18,7 @@ dev-repo: "git+https://github.com/mathiasbourgoin/ocaml-seuil.git"
 
 depends: [
   "ocaml" {>= "5.3.0" & < "5.4.0"}
+  "base-threads"
   "dune" {>= "3.24"}
   "sqlite3" {>= "5.0.0"}
   "mirage-crypto-rng" {>= "1.0.0"}
