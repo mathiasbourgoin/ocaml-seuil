@@ -2432,6 +2432,27 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
     excluded : S.id -> R.id -> (bool, storage_error) result;
   }
 
+  (* Read each request description once, before invoking any caller-supplied
+     lookup. A lookup can change a mutable subject or resource; later stages
+     and the witness must use the recorded results. These reads are sequential,
+     not an atomic snapshot. They do not copy the interiors of arbitrary id
+     values or freeze the caller's policy and storage functions. *)
+  type description = {
+    subject_id : S.id;
+    resource_id : R.id;
+    container_id : R.container_id;
+    required_role : R.role option;
+    global_administrator : bool;
+  }
+
+  let describe request =
+    let subject_id = S.id request.subject in
+    let resource_id = R.id request.resource in
+    let container_id = R.container request.resource in
+    let required_role = R.required_role request.resource in
+    let global_administrator = S.is_global_administrator request.subject in
+    { subject_id; resource_id; container_id; required_role; global_administrator }
+
   (* The single exception barrier: every storage-backed lookup the
      guard invokes — the membership table, the eligibility window, the
      exclusion list — is called through here and nowhere else. Whatever it
@@ -2446,22 +2467,21 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
      decision. The two keys are taken from the request's own subject and
      resource, never from the caller: a role held elsewhere, or by someone
      else, is not asked for and so cannot answer. *)
-  let held_container_role request =
-    let subject_id = S.id request.subject in
-    let container_id = R.container request.resource in
-    from_storage (fun () -> Ok (request.roles subject_id container_id))
+  let held_container_role request description =
+    from_storage (fun () ->
+      Ok (request.roles description.subject_id description.container_id))
 
   (* The global administrative flag enters here and nowhere else. It raises
      the role the subject holds in the container to R.administrative_role; it
      never lowers a role that is already greater, and it never reaches past
      the role it raises to, because what it produces is fed to the same
      comparison every other subject's role is fed to. *)
-  let effective_container_role request =
-    match held_container_role request with
+  let effective_container_role request description =
+    match held_container_role request description with
     | Error _ as unavailable -> unavailable
     | Ok held ->
       Ok
-        (if S.is_global_administrator request.subject then
+        (if description.global_administrator then
            match held with
            | Some role when R.compare_role role R.administrative_role > 0 ->
              Some role
@@ -2472,10 +2492,9 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
      role — looked up by the acting subject and the resource under
      decision, never by the container: a role held on some other resource is
      not asked for and so cannot answer. *)
-  let held_resource_role request =
-    let subject_id = S.id request.subject in
-    let resource_id = R.id request.resource in
-    from_storage (fun () -> Ok (request.resource_role subject_id resource_id))
+  let held_resource_role request description =
+    from_storage (fun () ->
+      Ok (request.resource_role description.subject_id description.resource_id))
 
   (* monotone hierarchical resolution. [None] on either side is
      the absence of an assignment at that level, not a rank of its own, so
@@ -2499,11 +2518,11 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
      combined with whatever the resource itself assigns, by
      {!raise_by_resource}. Reached through the same storage exception
      barrier as every other storage-backed lookup. *)
-  let effective_role request =
-    match effective_container_role request with
+  let effective_role request description =
+    match effective_container_role request description with
     | Error _ as unavailable -> unavailable
     | Ok container -> (
-      match held_resource_role request with
+      match held_resource_role request description with
       | Error _ as unavailable -> unavailable
       | Ok resource -> Ok (raise_by_resource ~container ~resource))
 
@@ -2520,11 +2539,11 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
      have no mutant to kill. As a [bool] it has one — [false] becomes [true],
      the mutant compiles, an unclassified resource is authorized, and the
      suite fails. *)
-  let granted request =
-    match effective_role request with
+  let granted request description =
+    match effective_role request description with
     | Error _ -> false
     | Ok effective -> (
-      match (R.required_role request.resource, effective) with
+      match (description.required_role, effective) with
       | Some required, Some role -> R.compare_role role required >= 0
       | None, _ | Some _, None -> false)
 
@@ -2536,30 +2555,28 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
      on purpose: [granted] is the [bool] Law #7 needs a mutant to flip, and
      folding this into it would put the fail-closed branch back where no
      operator can reach it. *)
-  let denial_cause request =
-    match R.required_role request.resource with
+  let denial_cause description =
+    match description.required_role with
     | None -> Reason.Unclassified_resource
     | Some _ -> Reason.Insufficient_role
 
   (* The third and final stage, reached only once temporal eligibility and
      exclusions have both cleared. The role comparison remains in one binding. *)
-  let decide_by_role request =
-    if granted request then
-      Ok { granted_to = S.id request.subject; granted_on = R.id request.resource }
-    else Error (denial (denial_cause request))
+  let decide_by_role request description =
+    if granted request description then
+      Ok { granted_to = description.subject_id; granted_on = description.resource_id }
+    else Error (denial (denial_cause description))
 
   (* The temporal-eligibility and exclusion stages, each a storage-backed
      query over the pair under decision and each passed through the same
      barrier the role stage's own storage-backed lookup uses. *)
-  let temporal_eligible request =
-    let subject_id = S.id request.subject in
-    let resource_id = R.id request.resource in
-    from_storage (fun () -> request.eligible subject_id resource_id)
+  let temporal_eligible request description =
+    from_storage (fun () ->
+      request.eligible description.subject_id description.resource_id)
 
-  let is_excluded request =
-    let subject_id = S.id request.subject in
-    let resource_id = R.id request.resource in
-    from_storage (fun () -> request.excluded subject_id resource_id)
+  let is_excluded request description =
+    from_storage (fun () ->
+      request.excluded description.subject_id description.resource_id)
 
   (* The total decision rule and the library's single entry point. In this
      fixed order and no other: temporal eligibility, then exclusions, then
@@ -2569,18 +2586,20 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
      from either of the first two stages denies immediately, exactly as the
      cause it stands in for would: a storage outage denies rather than
      errors, and never produces an [authorized] value. *)
-  let decide ~now request =
-    try
-    match temporal_eligible request with
+  let decide_described ~now request description =
+    match temporal_eligible request description with
     | Error Storage_unavailable -> Error Denied
     | Ok None -> Error (denial Reason.Ineligible_grant)
     | Ok (Some record) ->
       if not (eligible_at ~now record) then Error (denial Reason.Ineligible_grant)
       else (
-        match is_excluded request with
+        match is_excluded request description with
         | Error Storage_unavailable -> Error Denied
         | Ok true -> Error (denial Reason.Excluded_subject)
-        | Ok false -> decide_by_role request)
+        | Ok false -> decide_by_role request description)
+
+  let decide ~now request =
+    try decide_described ~now request (describe request)
     with _ -> Error Denied
 
   let subject_id proof = proof.granted_to
@@ -2606,16 +2625,16 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
      {!from_storage} is: every consumer callback crosses it, and a refusal,
      a raising callback and a failing store all answer [Denied], the only
      denial there is. *)
-  let requires_administrative_role request =
-    match R.required_role request.resource with
+  let requires_administrative_role description =
+    match description.required_role with
     | Some role -> R.compare_role role R.administrative_role = 0
     | None -> false
 
-  let holds_proof proof request =
-    try S.id request.subject = proof.granted_to with _ -> false
+  let holds_proof proof description =
+    try description.subject_id = proof.granted_to with _ -> false
 
-  let names_grant_of ~resource_name ~subject request =
-    try resource_name (R.id request.resource) = "enrolment-grant/" ^ subject
+  let names_grant_of ~resource_name ~subject description =
+    try resource_name description.resource_id = "enrolment-grant/" ^ subject
     with _ -> false
 
   let issue_enrolment_grant (type g) (proof : authorized) ~issuance ~resource_name
@@ -2626,26 +2645,30 @@ module Guard (S : SUBJECT) (R : RESOURCE) () = struct
     | exception _ -> Error Denied
     | request ->
       if not (valid_ttl ttl && Float.is_finite (now +. ttl)) then Error Denied
-      else if not
-           (requires_administrative_role request
-           && names_grant_of ~resource_name ~subject request
-           && holds_proof proof request)
-      then Error Denied
-      else (
-        match decide ~now request with
-        | Error denied -> Error denied
-        | Ok _ -> (
-          try
-            match Grants.committed_atomically store_value (fun transaction ->
-              try
-                let secret = random_challenge () in
-                let expires_at = now +. ttl in
-                match Grants.insert transaction ~digest:(hash_token secret) ~subject ~method_
-                  ~expires_at:(Some (Float.to_string expires_at)) with
-                | Ok () -> Ok secret
+      else
+        match (try Some (describe request) with _ -> None) with
+        | None -> Error Denied
+        | Some description ->
+          if not (try
+            requires_administrative_role description
+            && names_grant_of ~resource_name ~subject description
+            && holds_proof proof description
+          with _ -> false) then Error Denied
+          else
+            match (try decide_described ~now request description with _ -> Error Denied) with
+            | Error denied -> Error denied
+            | Ok _ ->
+              (try
+                match Grants.committed_atomically store_value (fun transaction ->
+                  try
+                    let secret = random_challenge () in
+                    let expires_at = now +. ttl in
+                    match Grants.insert transaction ~digest:(hash_token secret) ~subject ~method_
+                      ~expires_at:(Some (Float.to_string expires_at)) with
+                    | Ok () -> Ok secret
+                    | Error Storage_unavailable -> Error Denied
+                  with _ -> Error Denied) with
+                | Ok result -> result
                 | Error Storage_unavailable -> Error Denied
-              with _ -> Error Denied) with
-            | Ok result -> result
-            | Error Storage_unavailable -> Error Denied
-          with _ -> Error Denied))
+              with _ -> Error Denied)
 end

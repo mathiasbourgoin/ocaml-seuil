@@ -48,6 +48,24 @@ Run the cases with `dune exec test/guard_role_matrix.exe` and
 `dune exec test/guard_comparator_gap.exe`. The normal `dune runtest` alias
 also runs them with the rest of the suite.
 
+## Request description drift
+
+`test/guard_description_snapshot.ml` uses mutable subject and resource records
+to change identifiers, container, required role and administrator flag during
+one call. It checks which keys each policy callback receives and which values
+the resulting witness records. Grant issuance uses the same recorded values
+for its prechecks and fresh decision. CI runs
+`verification/guard/check_description_mutations.py`: each listed removal is
+built, then the focused test must fail. A mutant that fails to compile does
+not count.
+
+The recorded values are read sequentially before policy callbacks, not as an
+atomic view of a concurrently changing request. The API does not copy mutable
+interiors of identifier or role values and does not freeze policy callbacks,
+their stores or their comparator. A callback retaining a mutable identifier
+can later mutate the identifier inside an abstract witness; consumers that
+need a stable witness must use immutable identifier values.
+
 ## Finite decision model
 
 `role_matrix.qnt` models one decision in three steps: eligibility, exclusion,

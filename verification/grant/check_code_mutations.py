@@ -34,13 +34,13 @@ class Mutation:
 
 MUTATIONS = (
     Mutation("insert-error-accepts", "lib/seuil.ml",
-             "                | Error Storage_unavailable -> Error Denied\n              with _ -> Error Denied",
-             "                | Error Storage_unavailable -> Ok secret\n              with _ -> Error Denied",
+             "                    | Ok () -> Ok secret\n                    | Error Storage_unavailable -> Error Denied\n                  with _ -> Error Denied",
+             "                    | Ok () -> Ok secret\n                    | Error Storage_unavailable -> Ok secret\n                  with _ -> Error Denied",
              "grant_issuance_atomicity", "insert refusal cannot return a secret",
              "store fault boundary", 1),
     Mutation("transaction-raises-out", "lib/seuil.ml",
-             "            | Error Storage_unavailable -> Error Denied\n          with _ -> Error Denied))",
-             "            | Error Storage_unavailable -> Error Denied\n          with _ -> raise Exit))",
+             "                | Error Storage_unavailable -> Error Denied\n              with _ -> Error Denied)",
+             "                | Error Storage_unavailable -> Error Denied\n              with _ -> raise Exit)",
              "grant_issuance_atomicity", "[exception] Stdlib.Exit",
              "store fault boundary", 2),
     Mutation("join-uncommitted-owner", "id_store/adapters.ml",

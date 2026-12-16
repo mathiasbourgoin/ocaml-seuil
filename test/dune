@@ -101,3 +101,9 @@
  (name guard_comparator_gap)
  (modules guard_comparator_gap)
  (libraries seuil alcotest))
+
+(test
+ (package seuil)
+ (name guard_description_snapshot)
+ (modules guard_description_snapshot)
+ (libraries seuil alcotest))
