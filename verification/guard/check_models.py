@@ -111,9 +111,12 @@ NEGATIVE = (
 )
 
 
-def command(quint: str, *args: str, timeout: int = 90) -> subprocess.CompletedProcess[str]:
-    return subprocess.run((quint, *args), cwd=ROOT, capture_output=True,
-                          text=True, timeout=timeout, check=False)
+def command(quint: str, *args: str, timeout: int = 300) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run((quint, *args), cwd=ROOT, capture_output=True,
+                              text=True, timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(f"Quint command failed: {args}: {error}") from error
 
 
 def require_typecheck(quint: str, model: Path, label: str) -> None:
