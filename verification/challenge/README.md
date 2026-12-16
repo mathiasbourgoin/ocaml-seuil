@@ -54,6 +54,8 @@ compiling model mutations. The OCaml checker separately kills two compiling
 source mutations. The API model adds four states, four predicates, three
 reachability controls and two compiling model mutations. Its checker regenerates
 the two committed ITF paths with Quint 0.32.0 and rejects three corrupted paths.
+Trace generation selects Quint's bundled TypeScript evaluator so a cold CI
+runner does not need to fetch the separate Rust evaluator from GitHub Releases.
 
 The API replay uses `ocaml-quint-connect` 0.2.0 at commit
 `44da79938ae8d045a07a9faf7e60829af2bf408b`, installed only for the

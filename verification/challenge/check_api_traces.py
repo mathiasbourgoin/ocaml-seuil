@@ -133,9 +133,11 @@ def main() -> None:
         require_ok("compiling late-write mutation", QUINT, "typecheck",
                    str(late_write))
         verify(late_write, ("expiredNeverConsumed",), passes=False)
+        # The bundled TypeScript evaluator avoids an unauthenticated GitHub
+        # release lookup for the separate Rust evaluator on cold CI runners.
         require_ok(
             "generate API traces", QUINT, "run",
-            str(MODEL.relative_to(PROJECT)), "--seed", "41",
+            str(MODEL.relative_to(PROJECT)), "--backend=typescript", "--seed", "41",
             "--mbt", "--max-steps", "3", "--max-samples", "1000",
             "--n-traces", "1000", "--out-itf",
             str(directory / "trace_{seq}.itf.json"),
