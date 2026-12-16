@@ -1,0 +1,4 @@
+(rocq.theory
+ (name SeuilMachines)
+ (modules MachineBridge BearerMachine)
+ (theories Stdlib RocqMachines))
