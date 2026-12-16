@@ -10,14 +10,18 @@
  (modules challenge_clock_drift)
  (libraries seuil seuil-id.store alcotest unix threads))
 
-(test
- (package seuil-id)
+(executable
  (name challenge_api_replay)
  (modules challenge_api_replay)
  (enabled_if (= %{env:SEUIL_CHALLENGE_REPLAY=false} true))
- (libraries seuil seuil-id.store ocaml-quint-connect alcotest unix threads)
+ (libraries seuil seuil-id.store ocaml-quint-connect alcotest unix threads))
+
+(rule
+ (alias runtest)
+ (enabled_if (= %{env:SEUIL_CHALLENGE_REPLAY=false} true))
  (deps ../../verification/challenge/traces/api_expired.itf.json
-       ../../verification/challenge/traces/api_replay.itf.json))
+       ../../verification/challenge/traces/api_replay.itf.json)
+ (action (run %{exe:challenge_api_replay.exe})))
 
 (test
  (package seuil-id)
