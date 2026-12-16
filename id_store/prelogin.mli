@@ -21,8 +21,8 @@ val create :
     caps are global across anonymous callers. A same-host ingress used for
     isolated integration must apply its own admission policy; per-client
     limits alone cannot ensure availability against distributed callers.
-    Each refusal still opens a write transaction and queries the store. A
-    refusal never delivers authority; a limit refusal still commits cleanup.
+    Each quota refusal still opens a write transaction and queries the store.
+    A refusal never delivers authority; a limit refusal still commits cleanup.
     The service must provide cryptographically secure draws. *)
 
 val live_challenge :

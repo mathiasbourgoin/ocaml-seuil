@@ -41,7 +41,8 @@ or forward it to another host; a same-host proxy used for isolated integration
 needs its own admission policy. On a shared host, local processes can reach the
 loopback HTTP surface directly, bypass the ingress and exhaust the quota;
 isolate the service from untrusted local clients. The shared quota bounds
-context inserts and live contexts, but refused requests still open a write
-transaction and query the store. It does not bound request-processing cost or
-guarantee login availability. See the
+context inserts and live contexts, but quota refusals still open a write
+transaction, perform cleanup and query the store while holding SQLite's writer
+lock. The quota does not bound request-processing cost or guarantee login
+availability. See the
 [loopback service guide](id_http/README.md) for the deployment boundary.

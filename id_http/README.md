@@ -20,9 +20,10 @@ the raw loopback port or forward it to another host; a same-host proxy used
 for isolated integration needs its own admission policy. Other local
 processes can reach the loopback HTTP surface, bypass the ingress and exhaust
 the quota unless the service is isolated from untrusted local clients. The
-shared limits bound context inserts and live contexts; refused requests still
-open a write transaction and query the store. They do not bound
-request-processing cost or prove login availability. See the
+shared limits bound context inserts and live contexts; quota refusals still
+open a write transaction, perform cleanup and query the store while holding
+SQLite's writer lock. They do not bound request-processing cost or prove login
+availability. See the
 [security policy](../SECURITY.md).
 
 Supported positional grammar:
