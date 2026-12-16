@@ -28,13 +28,18 @@ library's guarantees and current limits.
 
 The optional `seuil-id` loopback service shares one pre-login quota across all
 anonymous callers: 20 context creations per rolling minute and at most 256
-live contexts. Twenty successful creations can therefore refuse another
-client's login until the minute window advances. The store does not know an
-external client's origin and does not apply a per-client quota. If an operator
-places an ingress in front of this service, that ingress must enforce its own
-per-client admission before forwarding requests; the loopback port must not be
-exposed directly. On a shared host, local processes can bypass that ingress
-through the loopback port; isolate the service from untrusted local clients.
-The shared quota bounds store work but does not guarantee
-login availability under hostile traffic. See the
+live contexts. This is a hard ceiling of 20 login starts per minute in total,
+including under ordinary load. One anonymous caller sustaining about 20
+creations per minute can keep every other caller's login start refused for as
+long as it continues. The store does not know an external client's origin and
+does not apply a per-client quota. An operator placing an ingress in front of
+the service must apply its own admission policy before forwarding requests.
+Per-client limits only raise the cost of exhausting the shared quota; they
+cannot ensure availability against distributed callers. Exposure beyond the
+isolated loopback profile is unsupported. Do not publish or forward the
+loopback port. On a shared host, local processes can reach the unauthenticated
+HTTP surface directly, bypass the ingress and exhaust the quota; isolate the
+service from untrusted local clients. The shared quota bounds context inserts
+and live contexts, but refused requests still perform database reads. It does
+not guarantee login availability. See the
 [loopback service guide](id_http/README.md) for the deployment boundary.

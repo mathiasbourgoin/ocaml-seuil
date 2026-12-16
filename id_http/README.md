@@ -8,16 +8,20 @@ do not expose the HTTP port publicly.
 ## Shared pre-login capacity
 
 The SQLite pre-login store admits at most 20 new contexts in a rolling minute
-and 256 live contexts across **all** anonymous callers. One caller can exhaust
-the shared minute quota and make another caller's login start fail. The
-loopback service cannot derive a trustworthy external client identity from
-requests forwarded by a proxy, so it does not implement a per-client limit.
-Any ingress that makes this service reachable must enforce per-client admission
-before forwarding requests and keep the service port bound to loopback. Other
-local processes can bypass the ingress unless the service is isolated from
-untrusted local clients. The
-shared store limits protect work and row count; they do not prove availability
-against an anonymous client. See the [security policy](../SECURITY.md).
+and 256 live contexts across **all** anonymous callers. This is a hard ceiling
+for ordinary load too. One caller sustaining about 20 creations per minute can
+keep every other caller's login start refused. The service cannot derive a
+trustworthy external client identity from requests forwarded by a proxy, so
+it does not implement a per-client limit. An ingress must apply its own
+admission policy before forwarding requests, but per-client limits only raise
+the attacker's cost: distributed callers can still exhaust the shared quota.
+Exposure beyond the isolated loopback profile is unsupported. Do not publish
+or forward its loopback port. Other local processes can reach the entire
+unauthenticated HTTP surface, bypass the ingress and exhaust the quota unless
+the service is isolated from untrusted local clients. The shared limits bound
+context inserts and live contexts; refused requests still perform database
+reads. They do not prove login availability. See the
+[security policy](../SECURITY.md).
 
 Supported positional grammar:
 
