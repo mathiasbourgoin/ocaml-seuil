@@ -203,7 +203,7 @@ def main() -> None:
              1, "ordinary result retains captured primary"),
             ("out-of-memory-classified-ordinary",
              "         | exception (Sys.Break | Out_of_memory as fatal) -> `Fatal fatal",
-             "         | exception Sys.Break as fatal -> `Fatal fatal",
+             "         | exception (Sys.Break as fatal) -> `Fatal fatal",
              2, "out of memory wins over captured clock primary"),
         ):
             original = path.read_text(encoding="utf-8")
