@@ -1,6 +1,7 @@
 (* Unbounded abstract statement-boundary proof. The locked sample is already
-   taken when [initial] is constructed. A complete guard refuses same-handle
-   writes after the sample, after the observer, after prepare and before step.
+   taken when [initial] is constructed. A full guard refuses same-handle
+   writes in three modeled windows: after sample, after prepare, before step.
+   ObserverReturns is a passive event.
    The theorem is conditional on that guard behavior. It does not model callbacks inside sqlite3_step,
    other handles, clock truth, or SQLite failure modes. *)
 Inductive event :=
@@ -23,7 +24,8 @@ Definition initial (guard live : bool) : state :=
   {| full_guard := guard; sampled_live := live;
      row_live := live; accepted := false |}.
 
-(* Installing a guard after a write cannot undo the write in the gap. *)
+(* Installing a guard after a write cannot undo the write in the gap.
+   This activation is outside [event], so [trace_safe] does not range over it. *)
 Definition activate_statement_guard (s : state) : state :=
   {| full_guard := true; sampled_live := sampled_live s;
      row_live := row_live s; accepted := false |}.
@@ -119,7 +121,7 @@ Proof.
   destruct e; simpl; try reflexivity; now rewrite Hguard.
 Qed.
 
-Example observer_only_after_prepare_can_accept_expired :
+Example unguarded_after_prepare_can_accept_expired :
   accepted (next (next (initial false false) AfterPrepareWrites) Update) = true.
 Proof. reflexivity. Qed.
 
@@ -131,7 +133,7 @@ Example late_guard_after_sample_gap_can_accept_expired :
       Update) = true.
 Proof. reflexivity. Qed.
 
-Example observer_only_before_step_can_accept_expired :
+Example unguarded_before_step_can_accept_expired :
   accepted (next (next (initial false false) BeforeStepWrites) Update) = true.
 Proof. reflexivity. Qed.
 
