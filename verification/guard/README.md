@@ -6,27 +6,40 @@ ties. Each order is checked by `Seuil.Ordering.validated`. For each order,
 the test varies the container role, resource role and required role over
 `None` and the three labels, and varies eligibility, exclusion and global
 administration. That is 13 × 4 × 4 × 4 × 8 = 6,656 decisions. It compares
-the result with an independent finite reference calculation and checks the
+the result with a separately written threshold calculation and checks the
 subject and resource identifiers returned by each successful witness.
 
-The test also makes the comparator raise at each of its three decision
-stages and requires `Guard.decide` to deny. Its reference calculation
-includes a resource-role override that would lower a container role; the
-matrix requires at least one case that distinguishes that calculation from
-the published API.
+Three additional requests each grant with a healthy comparator. Their
+first comparison occurs, respectively, while raising an administrative
+role, raising a resource role, and checking the required role. Making that
+comparison raise must return `Denied`. A keyed request also requires all
+four policy callbacks to receive the subject and resource or container IDs
+of the decision exactly once.
 
-`test/guard_comparator_gap.ml` records a separate boundary: validating an
-ascending `Ordering` value does not bind that comparator to a later `Guard`
-instantiation. A resource module can supply a reversed comparator and get a
-different authorization decision. Consumers must currently supply a
-trustworthy comparator. This test exposes that gap; it does not close it.
+A separate deliberately wrong calculation lets a resource role lower a
+container role. The matrix requires cases that distinguish it from the
+reference calculation. The repository's driven mutation suite separately
+compiles this removal in `lib/seuil.ml` and requires its own test to fail.
 
-The matrix is exhaustive only over the stated finite domain and these
-specific callback outcomes. It does not prove that consumer comparators
-are trustworthy, that policy data is fresh, or that all OCaml executions
-refine a formal model. It makes no certification claim.
+`test/guard_comparator_gap.ml` records a consumer trust assumption:
+validating an ascending `Ordering` value does not bind that comparator to a
+separate `Guard` instantiation. Two `Guard` instances with the same policy
+facts make opposite decisions when their resource modules supply ascending
+and descending comparators. Consumers must currently supply a trustworthy
+comparator. This is a witness for the bare `Guard` functor; it says nothing
+about a consumer's other entry points. If a future API binds the validated
+order to `Guard`, this test should be updated with that contract.
 
-Build with `dune build test/guard_role_matrix.exe
-test/guard_comparator_gap.exe`, then run both binaries from the repository
-root. The normal `dune runtest` alias also runs them with the rest of the
-suite.
+The matrix is exhaustive only over the stated finite domain. Its main
+cases use constant callbacks and `now = 1` strictly inside `[0, 10)`;
+storage errors, callback exceptions, boundary times, inverted windows and
+non-finite times are outside this matrix. The administrative role is fixed
+at label 2, which is not the greatest role in every tested order. The
+`Ordering` validation in the matrix uses a separate module that `Guard`
+does not consume. These tests do not establish policy freshness or a
+general refinement relation to a formal model. They make no certification
+claim.
+
+Run the cases with `dune exec test/guard_role_matrix.exe` and
+`dune exec test/guard_comparator_gap.exe`. The normal `dune runtest` alias
+also runs them with the rest of the suite.

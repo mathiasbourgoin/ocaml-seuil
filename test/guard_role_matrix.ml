@@ -44,14 +44,15 @@ let higher a b =
   | Some x, Some y -> Some (if rank y > rank x then y else x)
 
 let expected ~container ~resource ~required ~eligible ~excluded ~admin =
-  let raised = if admin then higher container (Some 2) else container in
-  let effective = higher raised resource in
+  let sources =
+    List.filter_map Fun.id
+      [container; resource; (if admin then Some 2 else None)] in
   eligible && not excluded &&
-  match required, effective with
-  | Some needed, Some held -> rank held >= rank needed
-  | _ -> false
+  match required with
+  | Some needed -> List.exists (fun held -> rank held >= rank needed) sources
+  | None -> false
 
-let wrong_resource_override ~container ~resource ~required ~eligible
+let hypothetical_lowering_override ~container ~resource ~required ~eligible
     ~excluded ~admin =
   let raised = if admin then higher container (Some 2) else container in
   let effective = match resource with Some _ -> resource | None -> raised in
@@ -80,7 +81,7 @@ let check_case ~container ~resource ~required ~eligible ~excluded ~admin =
         Alcotest.(check string) "authorized resource" "document"
           (Guard.resource_id proof);
         true
-    | Error _ -> false
+    | Error Seuil.Denied -> false
   in
   Alcotest.(check bool)
     (Printf.sprintf "guard c=%s r=%s need=%s eligible=%b excluded=%b admin=%b"
@@ -91,7 +92,7 @@ let check_case ~container ~resource ~required ~eligible ~excluded ~admin =
     expected actual;
   (actual,
    actual <>
-   wrong_resource_override ~container ~resource ~required ~eligible
+   hypothetical_lowering_override ~container ~resource ~required ~eligible
      ~excluded ~admin)
 
 let canonical_order order =
@@ -141,35 +142,64 @@ let all_finite_decisions () =
   Alcotest.(check int) "all 6656 cases exercised" 6656 (!grants + !denials);
   Alcotest.(check bool) "a grant is reachable" true (!grants > 0);
   Alcotest.(check bool) "a denial is reachable" true (!denials > 0);
-  Alcotest.(check bool) "resource override mutant is detected" true
+  Alcotest.(check bool) "domain distinguishes a lowering override" true
     (!override_disagreements > 0)
 
 let comparator_failure_denies () =
+  ranks := [| 0; 1; 2 |];
   List.iter (fun (stage, admin, resource_role) ->
     let subject = Subject.{ name = "alice"; admin } in
     let resource = Resource.{ name = "document"; required = Some 1 } in
     let request = Guard.{ subject; resource;
-      roles = (fun _ _ -> Some 0);
+      roles = (fun _ _ -> if stage = "required role" then Some 2 else Some 0);
       resource_role = (fun _ _ -> resource_role);
       eligible = (fun _ _ -> Ok (Some Seuil.{ from = 0.; until = 10. }));
       excluded = (fun _ _ -> Ok false);
     } in
-    let before = !comparisons in
+    Alcotest.(check bool) (stage ^ " succeeds with healthy comparator") true
+      (match Guard.decide ~now:1. request with Ok _ -> true | Error _ -> false);
+    let before_failure = !comparisons in
     compare_fails := true;
     let outcome = Fun.protect ~finally:(fun () -> compare_fails := false)
         (fun () -> Guard.decide ~now:1. request) in
-    Alcotest.(check bool) (stage ^ " comparison was attempted") true
-      (!comparisons > before);
+    Alcotest.(check int) (stage ^ " first comparison failed")
+      (before_failure + 1) !comparisons;
     Alcotest.(check bool) (stage ^ " comparison failure denies") true
       (match outcome with Error Seuil.Denied -> true | _ -> false))
     [ ("administrator raise", true, Some 2);
       ("resource raise", false, Some 2);
       ("required role", false, None) ]
 
+let keyed_callbacks_use_decision_ids () =
+  let calls = Array.make 4 0 in
+  let require_key index actor key expected_key =
+    calls.(index) <- calls.(index) + 1;
+    if actor <> "alice" || key <> expected_key then
+      failwith "Guard used the wrong callback key" in
+  let request = Guard.{
+    subject = Subject.{ name = "alice"; admin = false };
+    resource = Resource.{ name = "document"; required = Some 1 };
+    roles = (fun actor container ->
+      require_key 0 actor container "container"; Some 2);
+    resource_role = (fun actor resource ->
+      require_key 1 actor resource "document"; None);
+    eligible = (fun actor resource ->
+      require_key 2 actor resource "document";
+      Ok (Some Seuil.{ from = 0.; until = 10. }));
+    excluded = (fun actor resource ->
+      require_key 3 actor resource "document"; Ok false);
+  } in
+  Alcotest.(check bool) "the correctly keyed decision grants" true
+    (match Guard.decide ~now:1. request with Ok _ -> true | Error _ -> false);
+  Alcotest.(check (array int)) "all four callbacks used once"
+    [| 1; 1; 1; 1 |] calls
+
 let () = Alcotest.run "Seuil Guard finite role matrix" [
   "role and policy facts", [
     Alcotest.test_case "all 6656 decisions" `Quick all_finite_decisions;
     Alcotest.test_case "comparator failure denies" `Quick
       comparator_failure_denies;
+    Alcotest.test_case "callback keys match the decision" `Quick
+      keyed_callbacks_use_decision_ids;
   ]
 ]
