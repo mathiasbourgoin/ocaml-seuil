@@ -1,0 +1,4 @@
+(rocq.theory
+ (name SeuilRoles)
+ (modules GenericRoleOrder NatRankOrder NatRankResolution Contracts)
+ (theories Stdlib))
