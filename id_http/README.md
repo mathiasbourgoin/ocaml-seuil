@@ -16,11 +16,13 @@ it does not implement a per-client limit. An ingress must apply its own
 admission policy before forwarding requests, but per-client limits only raise
 the attacker's cost: distributed callers can still exhaust the shared quota.
 Exposure beyond the isolated loopback profile is unsupported. Do not publish
-or forward its loopback port. Other local processes can reach the entire
-unauthenticated HTTP surface, bypass the ingress and exhaust the quota unless
-the service is isolated from untrusted local clients. The shared limits bound
-context inserts and live contexts; refused requests still perform database
-reads. They do not prove login availability. See the
+the raw loopback port or forward it to another host; a same-host proxy used
+for isolated integration needs its own admission policy. Other local
+processes can reach the loopback HTTP surface, bypass the ingress and exhaust
+the quota unless the service is isolated from untrusted local clients. The
+shared limits bound context inserts and live contexts; refused requests still
+open a write transaction and query the store. They do not bound
+request-processing cost or prove login availability. See the
 [security policy](../SECURITY.md).
 
 Supported positional grammar:

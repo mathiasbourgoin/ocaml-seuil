@@ -36,10 +36,12 @@ does not apply a per-client quota. An operator placing an ingress in front of
 the service must apply its own admission policy before forwarding requests.
 Per-client limits only raise the cost of exhausting the shared quota; they
 cannot ensure availability against distributed callers. Exposure beyond the
-isolated loopback profile is unsupported. Do not publish or forward the
-loopback port. On a shared host, local processes can reach the unauthenticated
-HTTP surface directly, bypass the ingress and exhaust the quota; isolate the
-service from untrusted local clients. The shared quota bounds context inserts
-and live contexts, but refused requests still perform database reads. It does
-not guarantee login availability. See the
+isolated loopback profile is unsupported. Do not publish the raw loopback port
+or forward it to another host; a same-host proxy used for isolated integration
+needs its own admission policy. On a shared host, local processes can reach the
+loopback HTTP surface directly, bypass the ingress and exhaust the quota;
+isolate the service from untrusted local clients. The shared quota bounds
+context inserts and live contexts, but refused requests still open a write
+transaction and query the store. It does not bound request-processing cost or
+guarantee login availability. See the
 [loopback service guide](id_http/README.md) for the deployment boundary.

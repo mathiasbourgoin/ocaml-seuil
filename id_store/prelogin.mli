@@ -18,8 +18,10 @@ val create :
     distinct nonempty service-drawn secrets of at least 32 bytes. One immediate
     transaction cleans expired rows, refuses clock rollback, enforces a durable
     20-creations-per-rolling-minute and 256-live-row cap, then inserts. Both
-    caps are global across anonymous callers, so an ingress must apply its
-    own per-client admission policy before exposing this loopback service. A
+    caps are global across anonymous callers. A same-host ingress used for
+    isolated integration must apply its own admission policy; per-client
+    limits alone cannot ensure availability against distributed callers.
+    Each refusal still opens a write transaction and queries the store. A
     refusal never delivers authority; a limit refusal still commits cleanup.
     The service must provide cryptographically secure draws. *)
 
