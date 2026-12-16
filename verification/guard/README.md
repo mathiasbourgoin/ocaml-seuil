@@ -66,6 +66,55 @@ their stores or their comparator. A callback retaining a mutable identifier
 can later mutate the identifier inside an abstract witness; consumers that
 need a stable witness must use immutable identifier values.
 
+### Four generated description paths
+
+`description_replay.qnt` models one `Guard.decide` call in four deliberately
+mutable consumer fixtures: a callback changes the subject and resource IDs,
+the required role, the administrator flag, or the container. It carries
+separate entry and post-callback values. TLC checks 12 reachable states and
+six predicates: the outcome and role match an independent expectation for
+these four cases, a successful witness keeps the entry IDs, a denial has no
+witness, the entry values stay fixed, and each intended callback mutation
+actually occurs. Four false reachability properties establish that every
+scenario is exercised. Fourteen compiling model changes include late reads of
+the required role, administrator flag, container and both witness IDs; each
+must produce a counterexample. These are model checks, separate from the 19
+compiling **OCaml** description mutations above.
+
+`check_description_traces.py` regenerates 1,000 Quint ITF traces and checks that
+the four committed paths occur in that output. It refuses altered state data,
+step metadata, noncanonical integers, duplicate keys, header status and a wrong
+path label. With the optional, pinned
+`ocaml-quint-connect` package, `test/guard_description_replay.ml` then replays
+all four paths through the public Guard API. Four deliberately wrong drivers
+must diverge: one returns the post-callback IDs, and the other three fabricate
+an acceptance after the required role, administrator flag or container
+changes. They show that the projected fields are compared; the separate OCaml
+description mutation gate exercises changes to the Guard itself. The
+`guard-models` CI job checks the model and trace
+provenance; the existing optional replay job also runs the OCaml driver.
+
+```sh
+cd verification/guard
+python3 check_description_traces.py
+cd ../..
+SEUIL_GUARD_REPLAY=true dune build test/guard_description_replay.exe
+SEUIL_GUARD_TRACE_DIR=verification/guard/traces \
+  ./_build/default/test/guard_description_replay.exe
+```
+
+The checker needs Quint 0.32.0 and Java for TLC; the OCaml replay needs
+`ocaml-quint-connect` 0.2.0. The CI job pins that package to a commit. These
+four schedules are a checked link between model states and public OCaml calls,
+not a general refinement proof. They assume immutable returned identifier and
+role values, policy answers that reflect the queried keys, and a stable
+comparator. The adversarial callbacks still mutate the caller's records. The model does
+not cover concurrent mutation during the sequential description reads or
+changes to the underlying stores. One OCaml call runs while the logical model
+enters its post-callback state; the replay exposes its result in the following
+state, so those two model transitions are observation points rather than
+instrumented OCaml control-flow steps.
+
 ## Finite decision model
 
 `role_matrix.qnt` models one decision in three steps: eligibility, exclusion,

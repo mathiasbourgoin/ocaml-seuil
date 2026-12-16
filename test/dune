@@ -107,3 +107,18 @@
  (name guard_description_snapshot)
  (modules guard_description_snapshot)
  (libraries seuil alcotest))
+
+(executable
+ (name guard_description_replay)
+ (modules guard_description_replay)
+ (enabled_if (= %{env:SEUIL_GUARD_REPLAY=false} true))
+ (libraries seuil ocaml-quint-connect alcotest))
+
+(rule
+ (alias runtest)
+ (enabled_if (= %{env:SEUIL_GUARD_REPLAY=false} true))
+ (deps ../verification/guard/traces/identity.itf.json
+       ../verification/guard/traces/required.itf.json
+       ../verification/guard/traces/administrator.itf.json
+       ../verification/guard/traces/container.itf.json)
+ (action (run %{exe:guard_description_replay.exe})))

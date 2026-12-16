@@ -99,7 +99,7 @@ browser, authenticator and HTTPS ingress.
 
 The [verification packages](verification/) include finite Quint models for
 grant, rollback, [challenge expiry](verification/challenge/README.md) and
-[Guard role decisions](verification/guard/README.md), plus
+[Guard role decisions and description traces](verification/guard/README.md), plus
 [Rocq machines](verification/machines/README.md) and
 [role-order theorems](verification/roles/README.md). Their documented assumptions
 and checked properties are local to those boundaries; they do not certify
