@@ -24,8 +24,10 @@ rocq check -Q _build/default SeuilMachines \
 grep -Fq 'Modules were successfully checked' "$proof_dir/kernel.log"
 declared=$(awk '
   FNR == 1 { module = FILENAME; sub(/\.v$/, "", module) }
-  /^(Theorem|Lemma|Example|Fact|Remark|Corollary|Proposition|Property) [A-Za-z_][A-Za-z0-9_]* *:/ {
-    print module "." $2
+  /^(Theorem|Lemma|Example|Fact|Remark|Corollary|Proposition|Property) [A-Za-z_][A-Za-z0-9_]*/ {
+    name = $2
+    sub(/:.*/, "", name)
+    print module "." name
   }
 ' MachineBridge.v BearerMachine.v | sort)
 queried=$(awk '
@@ -37,18 +39,39 @@ queried=$(awk '
   }
 ' assumptions.v | sort)
 test -n "$declared"
-test "$declared" = "$queried"
+if [ "$declared" != "$queried" ]; then
+  printf 'proof declarations:\n%s\nassumption queries:\n%s\n' \
+    "$declared" "$queried" >&2
+  exit 1
+fi
 expected=$(printf '%s\n' "$declared" | wc -l)
-test "$(grep -c '^Print Assumptions ' assumptions.v)" -eq "$expected"
-completed=$(awk '/^[[:space:]]*(Qed|Defined)\.$/ { count++ }
-                 END { print count+0 }' MachineBridge.v BearerMachine.v)
-test "$completed" -eq "$expected"
-if grep -Eq '^[[:space:]]*(Axiom|Parameter|Hypothesis|Variable|Admitted)([[:space:].:]|$)' \
+queries=$(grep -c '^Print Assumptions ' assumptions.v)
+completed=$(grep -oE '(^|[^[:alnum:]_])(Qed|Defined)\.' \
+  MachineBridge.v BearerMachine.v | wc -l)
+if [ "$queries" -ne "$expected" ] || [ "$completed" -ne "$expected" ]; then
+  printf 'proof source mismatch: declarations=%s queries=%s completions=%s\n' \
+    "$expected" "$queries" "$completed" >&2
+  exit 1
+fi
+if ! awk '
+  NF == 0 { next }
+  /^Require Import SeuilMachines\.MachineBridge SeuilMachines\.BearerMachine\.$/ { next }
+  /^Print Assumptions SeuilMachines\.(MachineBridge|BearerMachine)\.[A-Za-z_][A-Za-z0-9_]*\.$/ { next }
+  { exit 1 }
+' assumptions.v; then
+  echo 'unrecognized command in assumptions.v' >&2
+  exit 1
+fi
+if grep -Eq '(^|[^[:alnum:]_])(Axiom|Axioms|Parameter|Parameters|Hypothesis|Hypotheses|Variable|Variables|Context|Conjecture|Admitted)([^[:alnum:]_]|$)' \
   MachineBridge.v BearerMachine.v; then
-  echo 'unchecked axiom or admitted proof in machine source' >&2
+  echo 'unchecked assumption or admitted proof in machine source' >&2
   exit 1
 fi
 rocq repl -batch -quiet -Q _build/default SeuilMachines -l assumptions.v \
   > "$proof_dir/assumptions.log" 2>&1
+if grep -Eq '(^|[^[:alnum:]_])Axioms:' "$proof_dir/assumptions.log"; then
+  echo 'axiom reported by Rocq' >&2
+  exit 1
+fi
 test "$(grep -c 'Closed under the global context' "$proof_dir/assumptions.log")" -eq "$expected"
 printf 'Seuil Rocq machines PASS: %s declarations kernel checked, 0 axioms\n' "$expected"
