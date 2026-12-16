@@ -32,6 +32,7 @@ jobs:
       - run: opam exec -- dune build @install
       - run: opam exec -- dune runtest
       - run: opam exec -- dune build @compile-fail
+      - run: opam exec -- dune build --instrument-with mutaml
       - run: |
           opam exec -- dune build mutation/check_mutation.exe
           opam exec -- ./_build/default/mutation/check_mutation.exe --self-check
