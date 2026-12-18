@@ -27,8 +27,11 @@ ONBOARDING_WRITE_MUTANT = """| Ok (browser, csrf) when cookie_token browser && c
            | Some (location, _, _) ->
              (match Local_db.open_current location with
               | Ok c ->
-                ignore (Prelogin.create c ~now:(int_of_float (Dependencies.now ()))
-                  ~handle:browser ~csrf);
+                ignore (Connection.run c
+                  "INSERT INTO consumed_prelogin_scopes (scope_hash,key_id,expires_mono_ns) VALUES (?1,?2,?3)"
+                  [Connection.Blob (String.make 32 'x');
+                   Connection.Blob (String.make 16 'y');
+                   Connection.Blob (String.make 8 'z')]);
                 ignore (Connection.close c)
               | Error _ -> ())
            | None -> ());
@@ -41,8 +44,11 @@ ENROLMENT_WRITE_MUTANT = """| Ok (context, csrf)
                   when cookie_token context && cookie_token csrf ->
                     (match Local_db.open_current enrolment.location with
                      | Ok c ->
-                       ignore (Prelogin.create c ~now:(int_of_float (Dependencies.now ()))
-                         ~handle:context ~csrf);
+                       ignore (Connection.run c
+                         "INSERT INTO consumed_prelogin_scopes (scope_hash,key_id,expires_mono_ns) VALUES (?1,?2,?3)"
+                         [Connection.Blob (String.make 32 'x');
+                          Connection.Blob (String.make 16 'y');
+                          Connection.Blob (String.make 8 'z')]);
                        ignore (Connection.close c)
                      | Error _ -> ());
                     respond 200"""

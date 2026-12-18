@@ -8,7 +8,7 @@
  (package seuil-id)
  (name prelogin_refusal)
  (modules prelogin_refusal)
- (libraries seuil-id.store alcotest unix threads))
+ (libraries seuil seuil-id.store alcotest unix threads))
 
 (test
  (package seuil-id)
@@ -74,3 +74,17 @@
  (name rollback_quarantine)
  (modules rollback_quarantine)
  (libraries seuil-id.store alcotest unix mtime.clock.os))
+
+(executable
+ (name prelogin_authority_replay)
+ (modules prelogin_authority_replay)
+ (enabled_if (= %{env:SEUIL_PRELOGIN_REPLAY=false} true))
+ (libraries seuil seuil-id.store ocaml-quint-connect alcotest base64 digestif
+            mirage-crypto-ec mirage-crypto-rng mirage-crypto-rng.unix unix threads))
+
+(rule
+ (alias runtest)
+ (enabled_if (= %{env:SEUIL_PRELOGIN_REPLAY=false} true))
+ (deps ../../verification/prelogin/traces/flood_signature.itf.json
+       ../../verification/prelogin/traces/flood_signature_replay.itf.json)
+ (action (run %{exe:prelogin_authority_replay.exe})))

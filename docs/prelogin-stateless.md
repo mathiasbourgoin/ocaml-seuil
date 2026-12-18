@@ -1,10 +1,10 @@
 # Stateless browser pre-login: design and migration contract
 
-Status: design record. Browser login, enrolment and onboarding now issue
-sealed contexts. Passkey addition and browser runner issuance check their
-authenticated session before any committed write. Line references in the
-inventory describe the code at the start of this work. The legacy pre-login
-table and quota remain in the schema pending the final migration.
+Status: implemented browser boundary. Browser login, enrolment and onboarding
+issue sealed contexts. Passkey addition and browser runner issuance check their
+authenticated session before any committed write. The legacy anonymous-context
+table and quota were removed by schema version 19. Line references in the
+inventory below describe the historical starting state, not current code.
 
 ## Boundary and authority
 
@@ -40,7 +40,7 @@ rows.
 
 | Request or entry point | Baseline durable write and location | Baseline authority and planned disposition |
 | --- | --- | --- |
-| `GET /login`, `GET /enrolment`; `Local_login.create_browser_context` | An admitted `Prelogin.create` deletes expired contexts and inserts a new one (`id_store/prelogin.ml:53-74`; `id_store/browser_routes.ml:1048,1081`; `id_store/local_login.ml:156`). Saturated quotas now refuse by read-only checks; a racing refusal can acquire the writer lock but rolls back without cleanup. | Anonymous. Seal the context; issuance must eventually avoid a writer too. |
+| `GET /login`, `GET /enrolment`; `Local_login.create_browser_context` | An admitted `Prelogin.create` deletes expired contexts and inserts a new one (`id_store/prelogin.ml:53-74`; `id_store/browser_routes.ml:1048,1081`; `id_store/local_login.ml:156`). At the historical baseline, saturated quotas refused by read-only checks; a racing refusal could acquire the writer lock but rolled back without cleanup. | Anonymous. Seal the context; issuance must eventually avoid a writer too. |
 | `GET /onboarding` | `Recovery_clock.preflight_with` commits a clock update, then `Prelogin.create` deletes and inserts (`id_store/browser_routes.ml:566,571`). | Anonymous. Do not advance the durable clock or create a row for a page view. |
 | `POST /assertion/begin`; `Local_login.begin_browser_context` | `Webauthn.issue` inserts a challenge (`id_store/webauthn.ml:15`), then `Prelogin.bind_challenge` updates its context (`id_store/local_login.ml:184,187`). | A live cookie and CSRF pair are still anonymous. Issue a sealed challenge, with no row or writer transaction. |
 | `Local_login.begin_assertion` | `Webauthn.issue` inserts a challenge (`id_store/local_login.ml:137,144`). | Public in-process entry point without authentication. Include the context-free mode in the sealed challenge design. |
@@ -201,8 +201,8 @@ completed authenticated logins, never by anonymous starts.
   request served by a different process also refuses unless routing affinity
   is provided.
 - `Rate_limited` and `Capacity_exhausted` no longer describe anonymous browser
-  context issuance. The legacy quota code and table remain until the final
-  migration; no browser route calls their context constructor.
+  context issuance. Schema version 19 removes the legacy quota table and its constructor;
+  no browser route uses a durable anonymous context.
 - Failed assertions cannot increment a durable per-credential counter without
   violating the no-write property. The login path uses an in-memory counter
   only after a registered credential lookup, with a 60-second window and five
@@ -219,7 +219,7 @@ completed authenticated logins, never by anonymous starts.
   well-formed token. The code and tests must not promise equal total request
   timing, which the signature and database paths cannot provide.
 
-## Adversary and checks required before removing the quota
+## Adversary and final checks
 
 Assume an anonymous local client can make repeated browser requests, choose
 cookie, CSRF and assertion bytes, restart its own client, and race its own
@@ -228,13 +228,21 @@ credential's signature, guess a live invitation or grant, or control the
 service clock. Separately test a clock that moves backward and a service
 restart; neither may extend a token's usable lifetime.
 
-The checks must show: anonymous starts, begins, unknown status, invalid
-grants and quota refusals write no durable row or clock marker; a valid
+The executable checks cover: anonymous starts, begins, unknown status, invalid
+grants and refused browser requests write no durable row or clock marker; a valid
 signature or authority still completes; replay of a consumed scope refuses
 even with another live challenge; cross-context challenge reuse refuses;
 truncated, extended, wrong-key, wrong-version and altered-field tokens
 refuse; previous keys stop working when overlap ends; and a clock change
 between request entry and writer-lock acquisition cannot accept an expired
 token. Each security guarantee needs a compiling, killed removal mutation.
-The final model and SQLite trace replay must state their assumptions and
+The model and SQLite trace replay state their assumptions and
 scope; they do not certify the whole library or service.
+
+The finite [Quint browser-authority model](../verification/prelogin/authority_replay.qnt)
+is checked by `verification/prelogin/check_models.py` in CI. Its two generated
+signature paths are replayed through the real SQLite login adapter by
+`id_store/test/prelogin_authority_replay.ml`. Invitation, grant and session
+paths are exercised by the HTTP and mutation suites; the replay does not
+claim to cover them. Model checking this finite abstraction is not a
+certification of the service or the core library.

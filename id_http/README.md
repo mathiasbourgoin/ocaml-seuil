@@ -7,9 +7,10 @@ do not expose the HTTP port publicly.
 
 ## Browser pre-login and authorized limits
 
-Ordinary login starts and assertion begins seal tokens in memory and do not
-write to SQLite. Completion requires a valid registered credential signature
-and commits a unique context digest, counter update and session together.
+Anonymous browser page views and assertion begins seal tokens in memory and do
+not write to SQLite. Schema version 19 removes the former shared anonymous
+context quota and its durable table. Completion requires a valid registered
+credential signature and commits a unique context digest, counter update and session together.
 Several challenges may be issued for one browser context, but only one can
 complete. Pending tokens are invalid after restart and cannot cross
 independent service instances. Five assertion-verification failures for one known credential

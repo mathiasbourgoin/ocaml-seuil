@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Browser login, enrolment and onboarding now issue sealed contexts without an
+  anonymous durable write. Several challenges may coexist for one context,
+  but only one can complete; pending tokens cease to work after service restart
+  or on another independently started instance.
+- Replace the shared anonymous pre-login quota with in-memory per-credential
+  assertion-failure limits, per-invitation onboarding bounds and per-session
+  passkey-add bounds. Schema version 19 removes `prelogin_contexts`; operators
+  must run the versioned migration before starting the updated service.
+- Check the finite browser-authority model and replay generated anonymous
+  flood and signature-replay paths against the SQLite adapter in CI. This
+  does not bound anonymous request-processing cost.
+
 - Read each subject and resource description once before Guard policy lookups
   and reuse those results in the decision and enrolment grant prechecks. These
   accessor calls are now eager; issuance precheck exceptions deny. The reads

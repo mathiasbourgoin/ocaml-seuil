@@ -39,10 +39,12 @@ CASES = (
     ("write-on-anonymous-context-start", 0, {
         LOGIN: [("| Ok context -> Ok (context, csrf)",
                  """| Ok context ->
-               (match Prelogin.create t.connection ~now:(int_of_float instant)
-                        ~handle:context ~csrf with
-                | Ok () -> Ok (context, csrf)
-                | Error _ -> Error Context_error.Unavailable)""")],
+               ignore (Connection.run t.connection
+                 "INSERT INTO consumed_prelogin_scopes (scope_hash,key_id,expires_mono_ns) VALUES (?1,?2,?3)"
+                 [Connection.Blob (String.make 32 'x');
+                  Connection.Blob (String.make 16 'y');
+                  Connection.Blob (String.make 8 'z')]);
+               Ok (context, csrf)""")],
     }),
     ("write-on-anonymous-challenge-begin", 0, {
         LOGIN: [("""| Ok challenge -> Ok challenge
