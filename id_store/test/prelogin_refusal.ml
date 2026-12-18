@@ -61,7 +61,7 @@ let no_anonymous_write () = with_database (fun path c ->
       before (data_version c);
     table_absent c))
 
-let scoped_find () = with_database (fun _ c ->
+let scoped_operations () = with_database (fun _ c ->
   let first = "challenge-one" and second = "challenge-two" in
   let hash token = Seuil_id_store.Adapters.digest_bytes (Seuil.hash_token token) in
   let insert token = ignore (ok "seed challenge" (Db.run c
@@ -76,11 +76,19 @@ let scoped_find () = with_database (fun _ c ->
   Alcotest.(check bool) "bound challenge visible" true
     (Option.is_some (Store.find (Seuil.hash_token first)));
   Alcotest.(check bool) "another challenge hidden" true
-    (Option.is_none (Store.find (Seuil.hash_token second))))
+    (Option.is_none (Store.find (Seuil.hash_token second)));
+  Alcotest.(check bool) "bound expiry visible" true
+    (Option.is_some (Store.expiry (hash first)));
+  Alcotest.(check bool) "another expiry hidden" true
+    (Option.is_none (Store.expiry (hash second)));
+  Alcotest.(check bool) "another challenge cannot be consumed" true
+    (Store.consume_challenge (hash second) = Seuil.Not_consumed);
+  Alcotest.(check bool) "bound challenge can be consumed" true
+    (Store.consume_challenge (hash first) = Seuil.Consumed))
 
 let () = Alcotest.run "stateless prelogin" [
   "browser boundary", [
     Alcotest.test_case "flood causes no durable write" `Quick no_anonymous_write;
-    Alcotest.test_case "scoped store hides other challenge" `Quick scoped_find;
+    Alcotest.test_case "scoped store binds all operations" `Quick scoped_operations;
   ]
 ]
