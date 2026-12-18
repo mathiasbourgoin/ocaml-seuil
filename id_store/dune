@@ -50,6 +50,7 @@
   browser_request
   browser_session
   prelogin
+  sealed_prelogin
   spawn)
  (private_modules
   enrolment_transaction
