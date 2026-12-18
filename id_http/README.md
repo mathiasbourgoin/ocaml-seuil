@@ -5,27 +5,25 @@ daemon. It provides no TLS, proxy trust, discovery, consumer installation or own
 allowlist. Use an isolated browser integration environment for HTTPS and consumer proof;
 do not expose the HTTP port publicly.
 
-## Shared pre-login capacity
+## Login and shared pre-login capacity
 
-The SQLite pre-login store admits at most 20 new contexts in a rolling minute
-and 256 live contexts across **all** anonymous callers. This is a hard ceiling
-for ordinary load too. One caller sustaining about 20 creations per minute can
-keep every other caller's login start refused. The service cannot derive a
-trustworthy external client identity from requests forwarded by a proxy, so
-it does not implement a per-client limit. An ingress must apply its own
-admission policy before forwarding requests, but per-client limits only raise
-the attacker's cost: distributed callers can still exhaust the shared quota.
-Exposure beyond the isolated loopback profile is unsupported. Do not publish
-the raw loopback port or forward it to another host; a same-host proxy used
-for isolated integration needs its own admission policy. Other local
-processes can reach the loopback HTTP surface, bypass the ingress and exhaust
-the quota unless the service is isolated from untrusted local clients. The
-shared limits bound context inserts and live contexts. A quota already at its
-limit is refused by read-only queries without cleanup or SQLite's writer lock.
-An admitted request rechecks under that lock; a racing refusal rolls back
-without cleanup or insertion. The limits do not bound request-processing cost or prove login
-availability. See the
-[security policy](../SECURITY.md).
+Ordinary login starts and assertion begins seal tokens in memory and do not
+write to SQLite. Completion requires a valid registered credential signature
+and commits a unique context digest, counter update and session together.
+Several challenges may be issued for one browser context, but only one can
+complete. Pending tokens are invalid after restart and cannot cross
+independent service instances. Five assertion-verification failures for one known credential
+in a 60-second window temporarily block that credential; the in-memory count
+resets on restart and does not guarantee its availability.
+
+Enrolment and onboarding still use a shared SQLite pre-login quota: 20 new
+contexts per rolling minute and 256 live contexts across anonymous callers.
+Refusals at the quota use read-only checks, and admitted requests recheck under
+the writer lock. The service has no trustworthy external client identity from
+proxy-forwarded requests. Apply ingress admission before forwarding, and keep
+untrusted local clients away from the loopback surface. The limits do not
+bound request-processing cost. Exposure beyond this isolated profile is
+unsupported. See the [security policy](../SECURITY.md).
 
 Supported positional grammar:
 

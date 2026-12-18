@@ -466,7 +466,17 @@ let consumer_onboarding_migration =
     ) STRICT|};
   ])
 
-let migrations = migrations @ [onboarding_migration; consumer_onboarding_migration]
+let consumed_scope_migration =
+  (17, [
+    {|CREATE TABLE consumed_prelogin_scopes (
+      scope_hash BLOB PRIMARY KEY CHECK(length(scope_hash)=32),
+      key_id BLOB NOT NULL CHECK(length(key_id)=16),
+      expires_mono_ns BLOB NOT NULL CHECK(length(expires_mono_ns)=8)
+    ) STRICT|};
+  ])
+
+let migrations = migrations @
+  [onboarding_migration; consumer_onboarding_migration; consumed_scope_migration]
 
 let current_version =
   List.fold_left (fun highest (version, _) -> max highest version) 0 migrations

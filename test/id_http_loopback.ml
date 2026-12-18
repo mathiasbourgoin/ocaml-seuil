@@ -189,6 +189,50 @@ let response_json response =
   Yojson.Safe.from_string
     (String.sub response offset (String.length response - offset))
 
+let response_body response =
+  let marker = "\r\n\r\n" in
+  let rec locate i =
+    if i + String.length marker > String.length response then
+      fail "HTTP response has no body separator"
+    else if String.sub response i (String.length marker) = marker then
+      i + String.length marker
+    else locate (i + 1) in
+  let offset = locate 0 in
+  String.sub response offset (String.length response - offset)
+
+let response_header name response =
+  let prefix = String.lowercase_ascii name ^ ": " in
+  let lines = String.split_on_char '\n' response in
+  match List.filter_map (fun line ->
+    let line = String.trim line in
+    if String.starts_with ~prefix
+         (String.lowercase_ascii line) then
+      Some (String.sub line (String.length prefix)
+              (String.length line - String.length prefix))
+    else None) lines with
+  | [ value ] -> value
+  | _ -> fail ("expected one " ^ name ^ " header")
+
+let between source ~prefix ~suffix =
+  let rec find index =
+    if index + String.length prefix > String.length source then
+      fail "missing prefix"
+    else if String.sub source index (String.length prefix) = prefix then
+      index + String.length prefix
+    else find (index + 1) in
+  let start = find 0 in
+  let stop = match String.index_from_opt source start suffix with
+    | Some index -> index | None -> fail "missing suffix" in
+  String.sub source start (stop - start)
+
+let count_rows database table =
+  let c = match Connection.open_ database with
+    | Ok value -> value | Error _ -> fail "open count connection" in
+  Fun.protect ~finally:(fun () -> ignore (Connection.close c)) (fun () ->
+    match Connection.select c ("SELECT count(*) FROM " ^ table) [] with
+    | Ok [ [ Some value ] ] -> int_of_string value
+    | _ -> fail ("count " ^ table))
+
 let with_server ?(mode = []) executable database f =
   let port = unused_port () in
   let journal = Filename.temp_file "seuil-id-journal-" ".log" in
@@ -290,6 +334,47 @@ let () =
           (String.starts_with ~prefix:expected (request port path))
       in
       check "/login" "HTTP/1.1 200";
+      let login_page = request port "/login" in
+      let set_cookie = response_header "Set-Cookie" login_page in
+      expect "sealed prelogin cookie attributes"
+        (String.ends_with
+           ~suffix:"; Secure; HttpOnly; Path=/; SameSite=Lax"
+           set_cookie);
+      let context = between set_cookie
+          ~prefix:"__Host-id_prelogin=" ~suffix:';' in
+      expect "sealed context cookie length" (String.length context = 162);
+      let csrf = between (response_body login_page)
+          ~prefix:"name=csrf value=\"" ~suffix:'"' in
+      let begin_response = request port ~method_:"POST"
+          ~headers:[ "Cookie", "__Host-id_prelogin=" ^ context;
+                     "Origin", "https://id.proof.example";
+                     "Content-Type", "application/x-www-form-urlencoded" ]
+          ~body:("csrf=" ^ csrf) "/assertion/begin" in
+      let begin_body = response_body begin_response in
+      if not (String.starts_with ~prefix:"HTTP/1.1 200" begin_response
+              && String.length begin_body = 122) then
+        fail (Printf.sprintf "sealed browser challenge response: status=%s len=%d"
+          (String.sub begin_response 0 (min 12 (String.length begin_response)))
+          (String.length begin_body));
+      let begin_with cookie csrf = request port ~method_:"POST"
+          ~headers:[ "Cookie", "__Host-id_prelogin=" ^ cookie;
+                     "Origin", "https://id.proof.example";
+                     "Content-Type", "application/x-www-form-urlencoded" ]
+          ~body:("csrf=" ^ csrf) "/assertion/begin" in
+      let forged_context =
+        String.sub context 0 (String.length context - 1) ^
+        (if context.[String.length context - 1] = 'A' then "B" else "A") in
+      let wrong_cookie = begin_with forged_context csrf in
+      let wrong_csrf = begin_with context (String.make 64 'w') in
+      expect "forged context and wrong CSRF have the same refusal"
+        (String.starts_with ~prefix:"HTTP/1.1 403" wrong_cookie
+         && String.starts_with ~prefix:"HTTP/1.1 403" wrong_csrf
+         && response_body wrong_cookie = response_body wrong_csrf);
+      List.iter (fun table ->
+        expect ("anonymous login wrote no " ^ table)
+          (count_rows database table = 0))
+        [ "prelogin_contexts"; "webauthn_challenges";
+          "consumed_prelogin_scopes" ];
       check "/whoami" "HTTP/1.1 401";
       check "/onboarding" "HTTP/1.1 404";
       check "/enrolment" "HTTP/1.1 404";

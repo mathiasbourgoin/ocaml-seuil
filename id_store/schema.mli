@@ -15,7 +15,10 @@
 
 val current_version : int
 (** The schema version this binary carries: the highest version its migrations
-    reach. Version15 adds dedicated hash-only onboarding invitations and
+    reach. Version17 adds unique, digest-only consumed pre-login scopes, with
+    public key ID and monotonic expiry metadata. Version16 adds dedicated
+    consumer onboarding invitations and operations. Version15 adds dedicated
+    hash-only onboarding invitations and
     operations, with profile/time and one-pending-invitation indexes. It does
     not modify existing credentials, sessions, roles or runner rows. Version14
     adds dedicated owner-passkey-add operations and their

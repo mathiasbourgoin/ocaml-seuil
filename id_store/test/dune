@@ -18,6 +18,13 @@
 
 (test
  (package seuil-id)
+ (name sealed_login)
+ (modules sealed_login)
+ (libraries seuil seuil-id.store alcotest base64 digestif mirage-crypto-ec
+            mirage-crypto-rng mirage-crypto-rng.unix unix threads))
+
+(test
+ (package seuil-id)
  (name challenge_clock_drift)
  (modules challenge_clock_drift)
  (libraries seuil seuil-id.store alcotest unix threads))

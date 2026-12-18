@@ -1,11 +1,19 @@
 (** In-process, fixed-policy passkey login over an existing seuil-id store.
-    This module has no listener, enrollment authority, browser context, or
-    request-supplied subject. The caller must supply a deployment-validated RP
+    This module has no listener, enrollment authority, or request-supplied
+    subject. The caller must supply a deployment-validated RP
     ID and origin; {!start} checks only their local string hygiene. *)
 
 module type DEPENDENCIES = sig
   val now : unit -> float
   (** Service-owned clock. One snapshot is used throughout each operation. *)
+
+  val mono_ns : unit -> int64
+  (** Service-owned monotonic nanosecond clock. A fresh sample is taken after
+      acquiring the writer lock for completion. *)
+
+  val fresh_bytes : int -> (string, unit) result
+  (** Service-owned cryptographic entropy for in-memory sealing keys, context
+      handles and challenge nonces. The result has exactly the requested size. *)
 
   val fresh_session : unit -> (string, unit) result
   (** Service-owned cryptographic session source. Production instances must
@@ -32,8 +40,7 @@ module type S = sig
   end
 
   module Context_error : sig
-    type t = Closed | Invalid_time | Entropy_refused | Clock_rewound
-      | Rate_limited | Capacity_exhausted | Unavailable
+    type t = Closed | Invalid_time | Entropy_refused | Unavailable
   end
 
   module Finish_error : sig
@@ -62,26 +69,36 @@ module type S = sig
       No migration; successful delivery is checked after schema initialization.
       Cancellation and trusted callback primary exceptions propagate. *)
   val begin_assertion : t -> (string, Begin_error.t) result
-  (** Issue a checked RP-bound 60-second challenge, delivered only on commit.
-      Plaintext is never persisted. *)
+  (** Issue a sealed, RP-bound, 60-second context-free challenge. Issuance
+      makes no durable write. The challenge is never persisted in plaintext. *)
 
   val create_browser_context : t -> fresh_csrf:(unit -> (string, unit) result) ->
     ((string * string), Context_error.t) result
-  (** Draw independent service-owned handle/CSRF values and persist only their
-      digests in a bounded five-minute pre-login context. A rate/capacity or
-      entropy refusal returns no values. The callback needs OS entropy. *)
+  (** Seal a fresh handle and the digest of an independent CSRF value into a
+      five-minute browser cookie. Issuance makes no durable write. The callback
+      needs OS entropy; a restart invalidates pending cookies. *)
+
+  val create_enrolment_context :
+    t -> fresh_csrf:(unit -> (string, unit) result) ->
+    ((string * string), Prelogin.denial) result
+  (** Transitional durable context for the enrolment path until its own
+      ceremony is migrated. The shared pre-login quota still applies here. *)
 
   val begin_browser_context : t -> context:string -> csrf:string ->
     (string, Begin_error.t) result
-  (** Require a live matching context and atomically bind the issued WebAuthn
-      challenge hash to it. A newer begin replaces the outstanding hash. *)
+  (** Require a live, unused context and return a sealed challenge bound to
+      it. Issuance makes no durable write. Several challenges may coexist;
+      the context's unique digest lets at most one complete. *)
 
   val finish_assertion :
     t -> credential_id:string -> assertion:Seuil.assertion -> (string, Finish_error.t) result
   (** Verify a genuine signed assertion against the active stored passkey,
-      consume its challenge, guard its counter, and insert a hash-only session
+      consume its challenge digest, guard its counter, and insert a hash-only session
       in one immediate transaction. Only a committed session is delivered.
-      The stored credential supplies the subject. *)
+      The stored credential supplies the subject. Five assertion-verification failures for
+      that credential within 60 monotonic seconds block further attempts for
+      that credential until the window ends; unknown credentials create no
+      failure bucket. The counter is in service-instance memory. *)
 
   val finish_browser_assertion :
     t -> credential_id:string -> assertion:Seuil.assertion ->
@@ -104,12 +121,13 @@ module type S = sig
     t -> context:string -> csrf:string -> credential_id:string -> assertion:Seuil.assertion ->
     fresh_csrf:(unit -> (string, unit) result) ->
     ((string * string), Finish_error.t) result
-  (** The signed challenge must equal the one bound to the pre-login context;
-      Seuil's verifier sees only that context's challenge row. One immediate
-      transaction consumes the challenge and context, guards the passkey
-      counter, and inserts a distinct browser session plus synchronizer hash.
-      A repeated pre-login handle or synchronizer, whether drawn as session
-      handle or new synchronizer, refuses the entire transaction.
+  (** The signed challenge must authenticate under the live sealed context;
+      Seuil's verifier sees only the exact candidate from signed client data.
+      One immediate transaction inserts the unique context digest, guards
+      the passkey counter, and inserts a distinct browser session plus
+      synchronizer hash. A repeat context refuses as [Context_refused].
+      A repeated context or synchronizer drawn as session handle or new
+      synchronizer refuses the entire transaction.
       Commit failure withholds the pair and rolls all writes back. *)
 
   val whoami : t -> session:string -> (string, Whoami_error.t) result

@@ -10,7 +10,9 @@ type keyring
 (** An active 32-byte HMAC-SHA256 key and at most one retiring key. *)
 
 type context
-(** An authenticated context, bound to one RP, Origin, UV policy and CSRF. *)
+(** An authenticated context, bound to one keyring, RP, Origin, UV policy and
+    CSRF. A different service instance cannot reuse this object to issue a
+    challenge. *)
 
 val create_keyring :
   fresh:(int -> (string, unit) result) -> (keyring, denial) result
@@ -42,6 +44,18 @@ val open_context :
 val context_hash : context -> string
 (** The 32-byte SHA-256 digest of the complete raw context token, suitable as
     a scope key in a later single-use store. It is not the raw secret. *)
+
+val context_key_id : context -> string
+(** The public 16-byte identifier of the key which authenticated the context. *)
+
+val context_expires_ns : context -> int64
+(** The exclusive monotonic expiry of this context. *)
+
+val challenge_from_client_data : string -> string option
+(** Parse the complete WebAuthn client JSON and extract its exact 122-byte
+    canonical challenge. Duplicate type, challenge or origin fields refuse.
+    The core ceremony still parses and verifies the signed JSON independently;
+    an extractor disagreement can only refuse, never grant. *)
 
 val seal_challenge :
   keyring -> now_ns:int64 -> fresh:(int -> (string, unit) result) ->

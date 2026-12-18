@@ -15,8 +15,7 @@ module Make (Dependencies : Local_login.DEPENDENCIES) : sig
     type t = Closed | Invalid_time | Context_refused | Challenge_refused | Unavailable
   end
   module Context_error : sig
-    type t = Closed | Invalid_time | Entropy_refused | Clock_rewound
-      | Rate_limited | Capacity_exhausted | Unavailable
+    type t = Closed | Invalid_time | Entropy_refused | Unavailable
   end
   module Finish_error : sig
     type t = Closed | Invalid_time | Context_refused | Credential_refused
@@ -34,10 +33,14 @@ module Make (Dependencies : Local_login.DEPENDENCIES) : sig
       no fresh timeout or migration, primary callback cancellation propagates. *)
   val create_browser_context : t -> fresh_csrf:(unit -> (string, unit) result) ->
     ((string * string), Context_error.t) result
-  (** Issue a bounded, hash-only pre-login context with service-owned entropy. *)
+  (** Issue a sealed, five-minute browser context without a database write. *)
+  val create_enrolment_context :
+    t -> fresh_csrf:(unit -> (string, unit) result) ->
+    ((string * string), Prelogin.denial) result
+  (** Transitional durable enrolment context until its ceremony is migrated. *)
   val begin_browser_context : t -> context:string -> csrf:string ->
     (string, Begin_error.t) result
-  (** Bind the new challenge to the live context in one transaction. *)
+  (** Issue a sealed challenge for a live, unused context without a write. *)
   val finish_browser_context :
     t -> context:string -> csrf:string -> credential_id:string -> assertion:Seuil.assertion ->
     fresh_csrf:(unit -> (string, unit) result) ->

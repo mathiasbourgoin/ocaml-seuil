@@ -161,6 +161,8 @@ let enrolment_script =
 module Make (Dependencies : Local_login.DEPENDENCIES) = struct
   module Safe_dependencies = struct
     let now = Dependencies.now
+    let mono_ns = Dependencies.mono_ns
+    let fresh_bytes = Dependencies.fresh_bytes
     let audit = Dependencies.audit
 
     let fresh_session () =
@@ -1047,7 +1049,7 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
             | None -> refused 404
             | Some _ -> (
                 match
-                  Login.create_browser_context t.login ~fresh_csrf:csrf_draw
+                  Login.create_enrolment_context t.login ~fresh_csrf:csrf_draw
                 with
                 | Ok (context, csrf)
                   when cookie_token context && cookie_token csrf ->
@@ -1072,9 +1074,8 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
                         id=status aria-live=polite></p><script \
                         src=enrolment.js defer></script>")
                 | Ok _ -> refused 503
-                | Error Login.Context_error.Rate_limited
-                | Error Login.Context_error.Capacity_exhausted ->
-                    refused 429
+                | Error Prelogin.Rate_limited
+                | Error Prelogin.Capacity_exhausted -> refused 429
                 | Error _ -> refused 503))
         | "POST", "/enrolment/begin" -> (
             match t.enrolment with
@@ -1104,9 +1105,6 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
                     action=/assertion/begin><input type=hidden name=csrf \
                     value=\"" ^ html_escape csrf ^ "\"></form>")
             | Ok _ -> refused 503
-            | Error Login.Context_error.Rate_limited
-            | Error Login.Context_error.Capacity_exhausted ->
-                refused 429
             | Error _ -> refused 503)
         | "POST", "/assertion/begin" -> (
             match post_context t req with
