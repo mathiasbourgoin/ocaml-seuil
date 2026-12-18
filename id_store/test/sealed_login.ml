@@ -174,6 +174,114 @@ let flooding_and_valid_recovery () = with_database (fun path key ->
          ~assertion:genuine));
     Alcotest.(check int) "one session issued" 1 (count path "sessions")))
 
+let invalid_tokens_never_begin_writer () = with_database (fun path key ->
+  mono := 1_000_000_000_000L;
+  let login = ok "start" (Login.start ~database:path ~rp_id:"id.example"
+      ~origin:"https://id.example") in
+  Fun.protect ~finally:(fun () -> ignore (Login.close login)) (fun () ->
+    let begins = ref 0 and writes = ref 0 in
+    ignore (ok "observe login SQL" (Login.observe_sql login (fun sql ->
+      if sql = "BEGIN IMMEDIATE" then incr begins;
+      if List.exists (fun prefix -> String.starts_with ~prefix sql)
+          [ "INSERT "; "UPDATE "; "DELETE "; "REPLACE " ]
+      then incr writes)));
+    let expired, expired_csrf = ok "expired context" (Login.create_browser_context
+        login ~fresh_csrf:(fun () -> Ok (String.make 64 'e'))) in
+    mono := Int64.add !mono 301_000_000_000L;
+    let context, csrf = ok "current context" (Login.create_browser_context
+        login ~fresh_csrf:(fun () -> Ok (String.make 64 'c'))) in
+    let expired_challenge = ok "soon-expired challenge" (Login.begin_browser_context login
+        ~context ~csrf) in
+    mono := Int64.add !mono 61_000_000_000L;
+    let challenge = ok "current challenge" (Login.begin_browser_context login
+        ~context ~csrf) in
+    let other, other_csrf = ok "other context" (Login.create_browser_context
+        login ~fresh_csrf:(fun () -> Ok (String.make 64 'o'))) in
+    let foreign = ok "foreign challenge" (Login.begin_browser_context login
+        ~context:other ~csrf:other_csrf) in
+    let forged = String.mapi (fun index char ->
+      if index = 10 then (if char = 'A' then 'B' else 'A') else char) context in
+    let forged_mac = String.mapi (fun index char ->
+      if index = 150 then (if char = 'A' then 'B' else 'A') else char) context in
+    let forged_challenge = String.mapi (fun index char ->
+      if index = 100 then (if char = 'A' then 'B' else 'A') else char) challenge in
+    let deny label context csrf challenge expected =
+      Alcotest.(check bool) label true
+        (match Login.finish_browser_context login ~context ~csrf
+           ~credential_id:"credential-1"
+           ~assertion:(assertion ~key ~challenge ~count:1)
+           ~fresh_csrf:(fun () -> Ok (String.make 64 'z')) with
+        | Error Login.Finish_error.Context_refused -> expected = `Context
+        | Error (Login.Finish_error.Assertion_refused Seuil.Challenge_not_issued) ->
+          expected = `Challenge
+        | Error _ | Ok _ -> false);
+      Alcotest.(check int) (label ^ " took no writer lock") 0 !begins;
+      Alcotest.(check int) (label ^ " made no SQL write") 0 !writes in
+    deny "forged context" forged csrf challenge `Context;
+    deny "forged context MAC" forged_mac csrf challenge `Context;
+    deny "wrong CSRF" context (String.make 64 'W') challenge `Context;
+    deny "expired context" expired expired_csrf challenge `Context;
+    deny "malformed challenge" context csrf "bad" `Challenge;
+    deny "forged challenge MAC" context csrf forged_challenge `Challenge;
+    deny "expired challenge" context csrf expired_challenge `Challenge;
+    deny "foreign challenge" context csrf foreign `Challenge;
+    Alcotest.(check bool) "unknown credential with malformed challenge shares refusal" true
+      (match Login.finish_browser_context login ~context ~csrf
+         ~credential_id:"unknown"
+         ~assertion:(assertion ~key ~challenge:"bad" ~count:1)
+         ~fresh_csrf:(fun () -> Ok (String.make 64 'z')) with
+       | Error (Login.Finish_error.Assertion_refused Seuil.Challenge_not_issued) -> true
+       | _ -> false);
+    Alcotest.(check int) "unknown malformed challenge took no writer lock" 0 !begins;
+    Alcotest.(check int) "unknown malformed challenge made no SQL write" 0 !writes;
+    ignore (ok "valid completion" (Login.finish_browser_context login
+      ~context ~csrf ~credential_id:"credential-1"
+      ~assertion:(assertion ~key ~challenge ~count:1)
+      ~fresh_csrf:(fun () -> Ok (String.make 64 'z'))));
+    Alcotest.(check int) "valid completion took the writer lock" 1 !begins;
+    Alcotest.(check bool) "valid completion wrote" true (!writes > 0);
+    begins := 0; writes := 0;
+    deny "consumed context" context csrf challenge `Context;
+    deny "consumed context with malformed challenge" context csrf "bad" `Context;
+    deny "consumed context with foreign challenge" context csrf foreign `Context))
+
+let consumed_race_rechecked_before_credential_lookup () = with_database (fun path key ->
+  mono := 1_000_000_000_000L;
+  let login = ok "start" (Login.start ~database:path ~rp_id:"id.example"
+      ~origin:"https://id.example") in
+  let other = ok "second connection" (Db.open_ path) in
+  Fun.protect ~finally:(fun () ->
+    ignore (Db.close other); ignore (Login.close login)) (fun () ->
+    let context, csrf = ok "context" (Login.create_browser_context login
+        ~fresh_csrf:(fun () -> Ok (String.make 64 'C'))) in
+    let challenge = ok "challenge" (Login.begin_browser_context login
+        ~context ~csrf) in
+    let opened = ok "open context" (Login.open_browser_context login
+        ~context ~csrf) in
+    let expiry = Bytes.create 8 in
+    Bytes.set_int64_be expiry 0
+      (Seuil_id_store.Sealed_prelogin.context_expires_ns opened);
+    let inject = ref true and looked_up = ref false in
+    ignore (ok "observe login SQL" (Login.observe_sql login (fun sql ->
+      if sql = "BEGIN IMMEDIATE" && !inject then (
+        inject := false;
+        ignore (ok "racing consumption" (Db.run other
+          "INSERT INTO consumed_prelogin_scopes (scope_hash,key_id,expires_mono_ns) VALUES (?1,?2,?3)"
+          [ Db.Blob (Seuil_id_store.Sealed_prelogin.context_hash opened);
+            Db.Blob (Seuil_id_store.Sealed_prelogin.context_key_id opened);
+            Db.Blob (Bytes.unsafe_to_string expiry) ])));
+      if String.starts_with ~prefix:"SELECT subject, public_key, sign_count" sql
+      then looked_up := true)));
+    Alcotest.(check bool) "racing consumed context refuses" true
+      (match Login.finish_browser_context login ~context ~csrf
+         ~credential_id:"credential-1"
+         ~assertion:(assertion ~key ~challenge ~count:1)
+         ~fresh_csrf:(fun () -> Ok (String.make 64 'Z')) with
+       | Error Login.Finish_error.Context_refused -> true | _ -> false);
+    Alcotest.(check bool) "injected after preflight" false !inject;
+    Alcotest.(check bool) "credential not read after racing consumption" false !looked_up;
+    Alcotest.(check int) "no session on raced context" 0 (count path "sessions")))
+
 let migration_and_unique_scope () = with_database (fun path _ ->
   let c = ok "open fixture" (Db.open_ path) in
   Fun.protect ~finally:(fun () -> ignore (Db.close c)) (fun () ->
@@ -255,15 +363,17 @@ let expiry_at_consumption_rolls_back () = with_database (fun path key ->
     let signed = assertion ~key ~challenge ~count:1 in
     let calls = ref 0 in
     let base = !mono in
+    (* The eighth sample reaches challenge consumption after the read-only
+       token preflight and the ceremony's earlier expiry checks. *)
     mono_source := (fun () ->
       incr calls;
-      if !calls >= 6 then Int64.add base 60_000_000_000L else base);
+      if !calls >= 8 then Int64.add base 60_000_000_000L else base);
     Alcotest.(check bool) "expiry at consume refuses" true
       (match Login.finish_browser_context login ~context ~csrf
          ~credential_id:"credential-1" ~assertion:signed
          ~fresh_csrf:(fun () -> Ok (String.make 64 'z')) with
       | Error _ -> true | Ok _ -> false);
-    Alcotest.(check bool) "clock sampled at consume" true (!calls >= 6);
+    Alcotest.(check bool) "clock sampled at consume" true (!calls >= 8);
     Alcotest.(check int) "expired completion inserted no scope" 0
       (count path "consumed_prelogin_scopes");
     Alcotest.(check int) "expired completion inserted no session" 0
@@ -286,5 +396,9 @@ let () = Alcotest.run "sealed login" [
       post_signature_failure_rolls_back;
     Alcotest.test_case "expiry at consumption" `Quick
       expiry_at_consumption_rolls_back;
+    Alcotest.test_case "invalid tokens never begin writer" `Quick
+      invalid_tokens_never_begin_writer;
+    Alcotest.test_case "racing consumption rechecked" `Quick
+      consumed_race_rechecked_before_credential_lookup;
   ];
 ]
