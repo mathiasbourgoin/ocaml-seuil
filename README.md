@@ -79,8 +79,8 @@ opam pin add seuil-channel-crypto \
 To keep a reproducible release instead of following `main`, pin the tag:
 
 ```sh
-opam pin add seuil.0.1.0 git+https://github.com/mathiasbourgoin/ocaml-seuil.git#v0.1.0
-opam pin add seuil-id.0.1.0 git+https://github.com/mathiasbourgoin/ocaml-seuil.git#v0.1.0
+opam pin add seuil.0.2.0 git+https://github.com/mathiasbourgoin/ocaml-seuil.git#v0.2.0
+opam pin add seuil-id.0.2.0 git+https://github.com/mathiasbourgoin/ocaml-seuil.git#v0.2.0
 ```
 
 The opam files live in this Git repository; the packages are not published to

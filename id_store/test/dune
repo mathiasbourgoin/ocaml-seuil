@@ -92,5 +92,7 @@
  (alias runtest)
  (enabled_if (= %{env:SEUIL_PRELOGIN_REPLAY=false} true))
  (deps ../../verification/prelogin/traces/flood_signature.itf.json
-       ../../verification/prelogin/traces/flood_signature_replay.itf.json)
+       ../../verification/prelogin/traces/flood_signature_replay.itf.json
+       ../../verification/prelogin/login_traces/login_known_invalid_then_signature.itf.json
+       ../../verification/prelogin/login_traces/login_invalid_token_flood_then_signature.itf.json)
  (action (run %{exe:prelogin_authority_replay.exe})))

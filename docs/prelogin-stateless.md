@@ -251,9 +251,12 @@ The model and SQLite trace replay state their assumptions and
 scope; they do not certify the whole library or service.
 
 The finite [Quint browser-authority model](../verification/prelogin/authority_replay.qnt)
-is checked by `verification/prelogin/check_models.py` in CI. Its two generated
-signature paths are replayed through the real SQLite login adapter by
-`id_store/test/prelogin_authority_replay.ml`. Invitation, grant and session
-paths are exercised by the HTTP and mutation suites; the replay does not
-claim to cover them. Model checking this finite abstraction is not a
-certification of the service or the core library.
+and [login-adversary model](../verification/prelogin/login_adversaries.qnt)
+are checked by `verification/prelogin/check_models.py` and
+`verification/prelogin/check_login_adversaries.py` in CI. Their generated
+paths replay anonymous issuance, invalid known-credential assertions,
+forged browser contexts, valid signatures and replay through the SQLite
+login adapter in `id_store/test/prelogin_authority_replay.ml`. Invitation,
+grant and session authority are exercised separately by the HTTP and
+mutation suites. These finite paths are not a certification of the service
+or the core library.

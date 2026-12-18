@@ -30,10 +30,13 @@ not to the core library interface.
    `id_store/test/prelogin_refusal.ml`, `id_store/test/sealed_login.ml`,
    `test/id_http_loopback.ml`, and their compiling mutations in
    `verification/prelogin/`. The finite model in
-   `verification/prelogin/authority_replay.qnt` is checked by
-   `verification/prelogin/check_models.py`; its anonymous flood and signature
-   replay traces run against SQLite in `id_store/test/prelogin_authority_replay.ml`.
-   The model abstracts invitation, grant and session authority, which the
+   `verification/prelogin/authority_replay.qnt` and
+   `verification/prelogin/login_adversaries.qnt` are checked by
+   `verification/prelogin/check_models.py` and
+   `verification/prelogin/check_login_adversaries.py`; their anonymous flood,
+   invalid assertion, forged context and signature replay traces run against
+   SQLite in `id_store/test/prelogin_authority_replay.ml`.
+   The models abstract invitation, grant and session authority, which the
    HTTP tests exercise separately. Request-processing cost still needs an
    ingress admission policy.
 

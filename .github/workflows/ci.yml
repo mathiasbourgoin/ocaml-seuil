@@ -154,6 +154,8 @@ jobs:
         working-directory: verification/prelogin
       - run: python3 check_models.py
         working-directory: verification/prelogin
+      - run: python3 check_login_adversaries.py
+        working-directory: verification/prelogin
   challenge-replay:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
