@@ -20,8 +20,9 @@ resets on restart and does not guarantee its availability.
 Enrolment and onboarding page views issue sealed contexts without a database
 write. Valid grants and invitations authorize registration state. An
 onboarding invitation permits at most three attempts; passkey addition is
-bounded per authenticated session. The service has no trustworthy external
-client identity from proxy-forwarded requests. Apply ingress admission before
+bounded per authenticated session, and browser runner issuance permits at most
+60 credentials per authenticated session in a rolling minute. The service has
+no trustworthy external client identity from proxy-forwarded requests. Apply ingress admission before
 forwarding, and keep untrusted local clients away from the loopback surface.
 These bounds do not limit anonymous request-processing cost. Exposure beyond
 this isolated profile is unsupported. See the [security policy](../SECURITY.md).
