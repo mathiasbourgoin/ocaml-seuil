@@ -12,12 +12,14 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[2]
 TEST = "id_store/test/sealed_login.exe"
+TRACKER_TEST = "id_store/test/failure_tracker.exe"
 STORE = "id_store/sealed_challenge_store.ml"
 LOGIN = "id_store/local_login.ml"
+TRACKER = "id_store/failure_tracker.ml"
 CONSUME = """match Consumed_scope.insert c ~scope_hash ~key_id
                 ~expires_ns:scope_expiry with"""
 SUCCESS = """| Ok (Ok value) ->
-            (try clear_failure t credential_id with _ -> ());
+            (try Failure_tracker.clear t.failures ~credential_id with _ -> ());
             Ok value"""
 POST_COMMIT = """| Ok (Ok value) ->
             let raw = match prelogin with
@@ -32,7 +34,7 @@ POST_COMMIT = """| Ok (Ok value) ->
             let expires_ns = Int64.add (String.get_int64_be raw 17) age in
             (match Consumed_scope.insert t.connection ~scope_hash ~key_id
                      ~expires_ns with
-             | Ok () -> clear_failure t credential_id; Ok value
+             | Ok () -> Failure_tracker.clear t.failures ~credential_id; Ok value
              | Error _ -> Error Finish_error.Context_refused)"""
 
 CASES = (
@@ -65,9 +67,13 @@ CASES = (
                     ~scope_hash:(Sealed_prelogin.context_hash opened) with""",
                  "match Ok () with")],
     }),
-    ("drop-per-credential-failure-limit", 2, {
-        LOGIN: [("if failure_allowed t credential_id checked_ns then Ok ()",
-                 "if true then Ok ()")],
+    ("reintroduce-pre-ceremony-lockout", 2, {
+        LOGIN: [("failure_sample := Some checked_ns;\n            let* candidate =",
+                 """failure_sample := Some checked_ns;
+            let* () =
+              if Failure_tracker.count t.failures ~credential_id ~now_ns:checked_ns >= 5
+              then Error Finish_error.Credential_refused else Ok () in
+            let* candidate =""")],
     }),
     ("skip-consume-time-recheck", 5, {
         STORE: [("if reference <> candidate || not (valid ()) then Seuil.Not_consumed",
@@ -85,7 +91,7 @@ def run(tree: Path, args: list[str], timeout: int) -> subprocess.CompletedProces
 
 
 def build(tree: Path) -> None:
-    result = run(tree, ["dune", "build", "--root", str(tree), TEST], 180)
+    result = run(tree, ["dune", "build", "--root", str(tree), TEST, TRACKER_TEST], 180)
     if result.returncode:
         raise SystemExit(f"NOT_COMPILED:\n{result.stdout[-4000:]}")
 
@@ -109,6 +115,13 @@ def atomic_insert_contract(store: str, login: str) -> bool:
             and "Consumed_scope.insert t.connection" not in login)
 
 
+def tracker_case(tree: Path, should_pass: bool, label: str) -> None:
+    result = run(tree, [str(tree / "_build/default" / TRACKER_TEST)], 30)
+    if (result.returncode == 0) != should_pass:
+        status = "SURVIVED" if not should_pass else "baseline failed"
+        raise SystemExit(f"{status} {label}:\n{result.stdout[-4000:]}")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="seuil-prelogin-login-mutations-") as temp:
         tree = Path(temp) / "source"
@@ -119,8 +132,9 @@ def main() -> None:
             ),
         )
         originals = {name: (tree / name).read_text(encoding="utf-8")
-                     for name in (STORE, LOGIN)}
+                     for name in (STORE, LOGIN, TRACKER)}
         build(tree)
+        tracker_case(tree, True, "baseline tracker")
         if not atomic_insert_contract(originals[STORE], originals[LOGIN]):
             raise SystemExit("baseline atomic-insert source contract failed")
         for index in {item[1] for item in CASES}:
@@ -148,7 +162,18 @@ def main() -> None:
                 for path in edits:
                     (tree / path).write_text(originals[path], encoding="utf-8")
             print(f"KILLED {name}")
-    print(f"sealed-login mutation PASS: {len(CASES)} compiled and killed")
+        sweep_mutant = originals[TRACKER].replace(
+            "if t.events mod 128 = 0 then", "if false then")
+        if sweep_mutant == originals[TRACKER]:
+            raise SystemExit("failure sweep mutation site missing")
+        (tree / TRACKER).write_text(sweep_mutant, encoding="utf-8")
+        try:
+            build(tree)
+            tracker_case(tree, False, "remove-periodic-failure-sweep")
+        finally:
+            (tree / TRACKER).write_text(originals[TRACKER], encoding="utf-8")
+        print("KILLED remove-periodic-failure-sweep")
+    print(f"sealed-login mutation PASS: {len(CASES) + 1} compiled and killed")
 
 
 if __name__ == "__main__":

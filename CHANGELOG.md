@@ -6,8 +6,8 @@
   anonymous durable write. Several challenges may coexist for one context,
   but only one can complete; pending tokens cease to work after service restart
   or on another independently started instance.
-- Replace the shared anonymous pre-login quota with in-memory per-credential
-  assertion-failure limits, per-invitation onboarding bounds, per-session
+- Replace the shared anonymous pre-login quota with bounded in-memory
+  observations of invalid assertions, per-invitation onboarding bounds, per-session
   passkey-add bounds and a rolling per-session browser runner issuance bound.
   Schema version 19 removes `prelogin_contexts`; operators
   must run the versioned migration before starting the updated service.

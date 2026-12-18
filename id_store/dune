@@ -44,6 +44,7 @@
   passkey
   session
   webauthn
+  failure_tracker
   local_login
   browser_login
   browser_routes

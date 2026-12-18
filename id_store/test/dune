@@ -25,6 +25,12 @@
 
 (test
  (package seuil-id)
+ (name failure_tracker)
+ (modules failure_tracker)
+ (libraries seuil-id.store alcotest))
+
+(test
+ (package seuil-id)
  (name runner_browser_budget)
  (modules runner_browser_budget)
  (libraries seuil-id.store alcotest unix threads))
