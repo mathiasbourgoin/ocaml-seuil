@@ -38,7 +38,7 @@ rows.
 
 | Request or entry point | Durable write and location | Current authority and disposition |
 | --- | --- | --- |
-| `GET /login`, `GET /enrolment`; `Local_login.create_browser_context` | `Prelogin.create` deletes expired contexts and inserts a new one (`id_store/prelogin.ml:43,58`; `id_store/browser_routes.ml:1048,1081`; `id_store/local_login.ml:156`). Even a quota refusal can commit the deletion. | Anonymous. Seal the context; neither issuance nor refusal may open a writer. |
+| `GET /login`, `GET /enrolment`; `Local_login.create_browser_context` | An admitted `Prelogin.create` deletes expired contexts and inserts a new one (`id_store/prelogin.ml:53-74`; `id_store/browser_routes.ml:1048,1081`; `id_store/local_login.ml:156`). Saturated quotas now refuse by read-only checks; a racing refusal can acquire the writer lock but rolls back without cleanup. | Anonymous. Seal the context; issuance must eventually avoid a writer too. |
 | `GET /onboarding` | `Recovery_clock.preflight_with` commits a clock update, then `Prelogin.create` deletes and inserts (`id_store/browser_routes.ml:566,571`). | Anonymous. Do not advance the durable clock or create a row for a page view. |
 | `POST /assertion/begin`; `Local_login.begin_browser_context` | `Webauthn.issue` inserts a challenge (`id_store/webauthn.ml:15`), then `Prelogin.bind_challenge` updates its context (`id_store/local_login.ml:184,187`). | A live cookie and CSRF pair are still anonymous. Issue a sealed challenge, with no row or writer transaction. |
 | `Local_login.begin_assertion` | `Webauthn.issue` inserts a challenge (`id_store/local_login.ml:137,144`). | Public in-process entry point without authentication. Include the context-free mode in the sealed challenge design. |

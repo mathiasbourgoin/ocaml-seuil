@@ -41,6 +41,7 @@ jobs:
       - run: opam exec -- python3 verification/guard/check_description_mutations.py
       - run: opam exec -- python3 verification/rollback/check_code_mutations.py
       - run: opam exec -- python3 verification/challenge/check_code_mutations.py
+      - run: opam exec -- python3 verification/prelogin/check_code_mutations.py
 
   channel-crypto:
     runs-on: ubuntu-26.04

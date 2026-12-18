@@ -15,15 +15,16 @@ type denial =
 val create :
   Connection.t -> now:int -> handle:string -> csrf:string -> (unit, denial) result
 (** Insert a context for five minutes, persisting only SHA-256 hashes. Require
-    distinct nonempty service-drawn secrets of at least 32 bytes. One immediate
-    transaction cleans expired rows, refuses clock rollback, enforces a durable
-    20-creations-per-rolling-minute and 256-live-row cap, then inserts. Both
-    caps are global across anonymous callers. A same-host ingress used for
-    isolated integration must apply its own admission policy; per-client
-    limits alone cannot ensure availability against distributed callers.
-    Each quota refusal still opens a write transaction and queries the store.
-    A refusal never delivers authority; a limit refusal still commits cleanup.
-    The service must provide cryptographically secure draws. *)
+    distinct service-drawn secrets of at least 32 bytes. A read-only admission
+    check refuses a saturated quota or rewound clock without opening a write
+    transaction or cleaning expired rows. An admitted request rechecks under
+    the immediate write lock, then cleans expired rows and inserts atomically.
+    A concurrent contender can therefore acquire the write lock and still be
+    refused by the recheck; that refusal rolls back without cleanup. The
+    durable 20-creations-per-rolling-minute and 256-live-row caps remain global
+    across anonymous callers. An ingress used for isolated integration must
+    apply its own admission policy. The service must provide cryptographically
+    secure draws. *)
 
 val live_challenge :
   Connection.t -> now:int -> handle:string -> csrf:string -> (string option, denial) result
