@@ -71,7 +71,7 @@ this browser property.
 | Enrolment begin and finish | Live locally audited grant; one active context per grant; exact browser scope consumed with redemption | HTTP grant, other-browser refusal, replay and expired-scope checks |
 | Passkey add and session context | Authenticated session and synchronizer; 20 recent and 256 retained attempts per session | HTTP invalid-session, cancel, saturation and second-session checks |
 | Session lookup and logout | Authenticated session | Existing session checks and refused transaction rollback |
-| Browser runner issuance | Authenticated session plus fixed runner binding | Read-only preflight source routing contract; full runner profile integration is a separate deployment test |
+| Browser runner issuance | Authenticated session plus fixed runner binding; at most 60 issuances per session in a rolling minute | Read-only preflight and budget-call source contracts, SQLite migration and budget tests, and compiled budget mutants in `check_authority_mutations.py`; full runner profile integration is a separate deployment test |
 | Login finish | Registered credential signature | `id_store/test/sealed_login.ml` |
 
 ## Exact sealed representation

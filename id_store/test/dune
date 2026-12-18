@@ -25,6 +25,12 @@
 
 (test
  (package seuil-id)
+ (name runner_browser_budget)
+ (modules runner_browser_budget)
+ (libraries seuil-id.store alcotest unix threads))
+
+(test
+ (package seuil-id)
  (name challenge_clock_drift)
  (modules challenge_clock_drift)
  (libraries seuil seuil-id.store alcotest unix threads))

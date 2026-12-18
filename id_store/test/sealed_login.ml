@@ -186,6 +186,10 @@ let migration_and_unique_scope () = with_database (fun path _ ->
       "DROP TABLE consumed_prelogin_scopes" []));
     ignore (ok "remove v18 column" (Db.run c
       "ALTER TABLE enrolment_contexts DROP COLUMN browser_scope_hash" []));
+    ignore (ok "remove v18 runner index" (Db.run c
+      "DROP INDEX runner_issuance_browser_session_time" []));
+    ignore (ok "remove v18 runner column" (Db.run c
+      "ALTER TABLE runner_issuance_audit DROP COLUMN browser_session_hash" []));
     ignore (ok "restore v16 marker" (Db.run c
       "UPDATE schema_version SET version = 16" []));
     let change = ok "upgrade v16" (Schema.migrate c) in
