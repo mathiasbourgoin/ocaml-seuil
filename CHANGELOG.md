@@ -7,8 +7,9 @@
   but only one can complete; pending tokens cease to work after service restart
   or on another independently started instance.
 - Replace the shared anonymous pre-login quota with in-memory per-credential
-  assertion-failure limits, per-invitation onboarding bounds and per-session
-  passkey-add bounds. Schema version 19 removes `prelogin_contexts`; operators
+  assertion-failure limits, per-invitation onboarding bounds, per-session
+  passkey-add bounds and a rolling per-session browser runner issuance bound.
+  Schema version 19 removes `prelogin_contexts`; operators
   must run the versioned migration before starting the updated service.
 - Check the finite browser-authority model and replay generated anonymous
   flood and signature-replay paths against the SQLite adapter in CI. This

@@ -43,8 +43,9 @@ A valid locally audited grant or invitation is required before registration
 state is created. Registration consumes the browser context digest in the same
 transaction as the grant or invitation. Onboarding permits at most three
 attempts per invitation; passkey addition permits 20 attempts per minute and
-256 retained attempts per authenticated session. These limits do not bound
-anonymous request-processing cost. Apply an ingress admission policy before
+256 retained attempts per authenticated session. Browser runner issuance permits
+at most 60 credentials per authenticated session in a rolling minute. These
+limits do not bound anonymous request-processing cost. Apply an ingress admission policy before
 forwarding requests, and isolate the loopback service from untrusted local
 clients that can bypass such an ingress. Exposure beyond the isolated
 loopback profile is unsupported. See the

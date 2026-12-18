@@ -27,8 +27,9 @@ Ordinary login starts and assertion begins now issue sealed tokens without a
 database write; a verified completion consumes a unique digest with the
 counter and session transaction. Enrolment and onboarding page views now use
 sealed contexts; registration writes require a valid grant or invitation.
-Passkey addition is bounded per authenticated session. The former shared
-anonymous-context quota and table are removed in schema version 19. Request
+Passkey addition is bounded per authenticated session, and browser runner
+issuance is limited to 60 credentials per session in a rolling minute. The
+former shared anonymous-context quota and table are removed in schema version 19. Request
 processing cost is still unbounded by the store, so an ingress admission
 policy remains necessary, and exposure beyond the isolated loopback
 profile is unsupported. See the
