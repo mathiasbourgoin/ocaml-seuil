@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-19
 
 - Browser login, enrolment and onboarding now issue sealed contexts without an
   anonymous durable write. Several challenges may coexist for one context,
@@ -14,7 +14,24 @@
 - Check the finite browser-authority model and replay generated anonymous
   flood and signature-replay paths against the SQLite adapter in CI. This
   does not bound anonymous request-processing cost.
-
+- Permit a valid signed assertion after repeated invalid signatures for the
+  same known credential; bounded failure observations no longer lock it out.
+  Signature-verification cost per request remains unbounded by this store.
+- Authenticate sealed login tokens before requesting the SQLite writer lock.
+  Forged, expired and mismatched tokens, and consumed browser contexts, are
+  refused before that lock. A validly sealed context with an unknown credential
+  or bad signature, and a replayed context-free challenge, can still reach it.
+  Recheck mutable state inside the completion transaction.
+- On Linux, hold exclusive advisory custody of the SQLite file for each live
+  login instance; a second current-version instance refuses startup. Stop
+  older binaries without this custody before upgrading. Other platforms
+  refuse login startup at this boundary. After creating a new keyring, startup
+  clears prior-instance digests in batches and refuses a key-ID collision.
+  A completed login purges expired digests in its existing write transaction,
+  keeps live digests, and refuses a digest at its exclusive expiry.
+- Check a bounded Quint model for known-credential invalid assertions and
+  forged browser-context finish attempts, then replay two witnesses against SQLite in
+  CI. This is a finite model and trace check, not a general security proof.
 - Read each subject and resource description once before Guard policy lookups
   and reuse those results in the decision and enrolment grant prechecks. These
   accessor calls are now eager; issuance precheck exceptions deny. The reads
