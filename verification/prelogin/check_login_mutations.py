@@ -16,8 +16,11 @@ TRACKER_TEST = "id_store/test/failure_tracker.exe"
 STORE = "id_store/sealed_challenge_store.ml"
 LOGIN = "id_store/local_login.ml"
 TRACKER = "id_store/failure_tracker.ml"
-CONSUME = """match Consumed_scope.insert c ~scope_hash ~key_id
-                ~expires_ns:scope_expiry with"""
+SCOPE = "id_store/consumed_scope.ml"
+CUSTODY_C = "id_store/private_custody_stubs.c"
+LOGIN_CUSTODY = "id_store/login_custody.ml"
+CONSUME = """match Consumed_scope.insert_with_purge c ~scope_hash ~key_id
+                ~expires_ns:scope_expiry ~now_ns:(mono_ns ()) with"""
 SUCCESS = """| Ok (Ok value) ->
             (try Failure_tracker.clear t.failures ~credential_id with _ -> ());
             Ok value"""
@@ -32,8 +35,8 @@ POST_COMMIT = """| Ok (Ok value) ->
             let age = if Option.is_some prelogin then 300_000_000_000L
                       else 60_000_000_000L in
             let expires_ns = Int64.add (String.get_int64_be raw 17) age in
-            (match Consumed_scope.insert t.connection ~scope_hash ~key_id
-                     ~expires_ns with
+             (match Consumed_scope.insert_with_purge t.connection ~scope_hash ~key_id
+                     ~expires_ns ~now_ns:(Dependencies.mono_ns ()) with
              | Ok () -> Failure_tracker.clear t.failures ~credential_id; Ok value
              | Error _ -> Error Finish_error.Context_refused)"""
 
@@ -105,6 +108,38 @@ CASES = (
             let* candidate =""",
                  "let* () = Ok () in\n            let* candidate =")],
     }),
+    ("delete-live-consumed-scopes", 8, {
+        SCOPE: [("DELETE FROM consumed_prelogin_scopes WHERE expires_mono_ns <= ?1",
+                 "DELETE FROM consumed_prelogin_scopes WHERE expires_mono_ns <= ?1 OR expires_mono_ns >= ?1")],
+    }),
+    ("skip-expired-consumed-scope-purge", 8, {
+        SCOPE: [("match purge_expired c ~now_ns with", "match Ok () with")],
+    }),
+    ("skip-startup-consumed-scope-clear", 8, {
+        LOGIN: [("match Consumed_scope.clear_on_start connection with",
+                 "match Ok () with")],
+    }),
+    ("skip-timed-startup-consumed-scope-clear", 8, {
+        LOGIN: [("| Ok () -> Consumed_scope.clear_on_start connection) with",
+                 "| Ok () -> Ok ()) with")],
+    }),
+    ("ignore-startup-key-id-collision", 8, {
+        SCOPE: [("WHERE key_id = ?1 LIMIT 1", "WHERE key_id = ?1 LIMIT 0")],
+    }),
+    ("stop-startup-clear-after-one-batch", 8, {
+        SCOPE: [("| Ok (Ok _) -> batches ()", "| Ok (Ok _) -> Ok ()")],
+    }),
+    ("allow-expired-scope-at-purge-boundary", 9, {
+        SCOPE: [("if Int64.unsigned_compare expires_ns now_ns <= 0 then Error Refused",
+                 "if false then Error Refused")],
+    }),
+    ("ignore-exclusive-login-custody", 8, {
+        CUSTODY_C: [("if (flock(fd, LOCK_EX | LOCK_NB) == 0)", "if (1)")],
+    }),
+    ("open-second-descriptor-in-process", 10, {
+        LOGIN_CUSTODY: [("if not (reserve identity) then Error Busy",
+                         "if false && not (reserve identity) then Error Busy")],
+    }),
 )
 
 UNUSED_INSIDE = """let* () = match opened_context with
@@ -146,7 +181,8 @@ def atomic_insert_contract(store: str, login: str) -> bool:
     if len(consume) != 2:
         return False
     return (consume[1].count(CONSUME) == 1
-            and "Consumed_scope.insert t.connection" not in login)
+            and "Consumed_scope.insert t.connection" not in login
+            and "Consumed_scope.insert_with_purge t.connection" not in login)
 
 
 def unused_inside_contract(login: str) -> bool:
@@ -174,7 +210,8 @@ def main() -> None:
             ),
         )
         originals = {name: (tree / name).read_text(encoding="utf-8")
-                     for name in (STORE, LOGIN, TRACKER)}
+                     for name in (STORE, LOGIN, TRACKER, SCOPE, CUSTODY_C,
+                                  LOGIN_CUSTODY)}
         build(tree)
         tracker_case(tree, True, "baseline tracker")
         if not atomic_insert_contract(originals[STORE], originals[LOGIN]):

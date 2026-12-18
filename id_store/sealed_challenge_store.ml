@@ -44,8 +44,8 @@ let storage c ~keyring ~relying_party ~context ~candidate ~now ~mono_ns =
     let consume_challenge reference =
       if reference <> candidate || not (valid ()) then Seuil.Not_consumed
       else
-        match Consumed_scope.insert c ~scope_hash ~key_id
-                ~expires_ns:scope_expiry with
+        match Consumed_scope.insert_with_purge c ~scope_hash ~key_id
+                ~expires_ns:scope_expiry ~now_ns:(mono_ns ()) with
         | Ok () -> Seuil.Consumed
         | Error _ -> Seuil.Not_consumed
   end in

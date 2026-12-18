@@ -47,8 +47,23 @@ context-free challenge can reach the writer transaction before its unique
 digest insert refuses it. A live unused sealed challenge can also reach the writer
 transaction even when the credential is unknown or its signature is invalid;
 those refusals roll back without a durable write. The transaction rechecks
-the context and single-use digest before relying on them. This ordering does
+the context and single-use digest before relying on them. The digest insert
+also refuses if its monotonic expiry passed during the transaction. This ordering does
 not bound verification cost or promise equal total response timing.
+
+On Linux, a login instance takes nonblocking exclusive advisory custody of
+its SQLite file and holds it until its connection closes. A second cooperating
+instance refuses startup before any digest is cleared. With a stable database
+path, a second start in the same process is refused before opening another
+database descriptor, preserving SQLite's process-wide file locks. Under that custody,
+startup creates a new in-memory keyring, refuses a key-identifier collision
+with retained digests, and clears prior-instance digests in committed batches
+before serving. Operators must stop older binaries that do not acquire this
+custody before upgrading. Other platforms refuse login startup at this
+boundary. A token from the previous instance cannot authenticate under the
+new keyring. During a successful login completion, expired digests are
+removed inside the same write transaction that records the new consumed
+digest. Live digests remain and continue to refuse replay.
 
 A valid locally audited grant or invitation is required before registration
 state is created. Registration consumes the browser context digest in the same

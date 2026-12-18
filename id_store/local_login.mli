@@ -61,12 +61,17 @@ module type S = sig
   val start : database:string -> rp_id:string -> origin:string -> (t, Start_error.t) result
   (** Open an existing current-version database only. The RP strings must
       already have been validated for the deployment. Empty strings and C0/DEL
-      characters are rejected; URI scheme/host/HTTPS validation is external. *)
+      characters are rejected; URI scheme/host/HTTPS validation is external.
+      On Linux, startup takes exclusive advisory custody of the SQLite inode
+      before clearing prior-instance digests and holds it until close. A busy
+      or unsupported custody boundary refuses startup. Stop older binaries
+      that do not acquire custody before upgrading. *)
 
   val start_before : now:(unit -> Mtime.t) -> deadline:Mtime.t ->
     database:string -> rp_id:string -> origin:string -> (t,Start_error.t) result
   (** Additive startup with the caller's unchanged initialization SQL budget.
-      No migration; successful delivery is checked after schema initialization.
+      The same exclusive custody and digest cleanup as [start] fit within that
+      budget. No migration; successful delivery is checked after schema initialization.
       Cancellation and trusted callback primary exceptions propagate. *)
   val begin_assertion : t -> (string, Begin_error.t) result
   (** Issue a sealed, RP-bound, 60-second context-free challenge. Issuance

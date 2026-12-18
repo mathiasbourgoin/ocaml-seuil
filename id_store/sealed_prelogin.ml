@@ -14,6 +14,7 @@ type context = {
 
 let context_hash context = context.scope_hash
 let context_key_id context = context.key_id
+let active_key_id ring = ring.active.id
 
 let context_age = 300_000_000_000L
 let challenge_age = 60_000_000_000L

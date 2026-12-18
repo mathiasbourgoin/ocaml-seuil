@@ -18,6 +18,14 @@ counted in bounded instance memory, which resets on restart. Earlier failures
 cannot block a valid assertion; signature verification cost per request remains
 unbounded by the store.
 
+On Linux, this login boundary holds exclusive advisory custody of its SQLite
+file until the login instance closes. A second current-version instance on
+the same file refuses startup before any consumed digest is removed. Stop
+older binaries that do not take this custody before upgrading. Startup clears
+prior-instance digests in batches after creating a fresh keyring; completed
+logins purge expired digests while keeping live replay records. Login startup
+refuses on platforms without this custody boundary.
+
 Enrolment and onboarding page views issue sealed contexts without a database
 write. Valid grants and invitations authorize registration state. An
 onboarding invitation permits at most three attempts; passkey addition is

@@ -151,15 +151,27 @@ rejected previous key and a forged current key get the same response. Closing
 the service makes the keyring inaccessible through its API; OCaml does not
 guarantee immediate zeroization of immutable strings. Process termination
 invalidates all pending tokens.
-Rotation and restart do not reopen a consumed context.
+Rotation and restart do not reopen a consumed context. On Linux, login startup
+first takes nonblocking exclusive flock custody of the existing SQLite inode
+and holds it until the SQLite connection closes. A second cooperating instance
+refuses before deleting any row. With a stable database path, a process-local
+reservation refuses a second start before it opens another descriptor of that
+inode, so closing a refused attempt cannot release SQLite's process-wide file
+locks. Startup then creates a
+fresh keyring, refuses
+an active key-ID collision with retained rows, and clears prior-instance
+digests in committed batches before returning. A deadline failure can leave
+some batches removed but cannot deliver a login instance; a later startup can
+continue. Binaries that do not take this custody must be stopped before an
+upgrade. Other platforms refuse startup at this boundary. A completed login
+removes expired digests in its existing write transaction while keeping live
+digests. Cleanup adds no write to anonymous issuance or rejected completion.
 
-Two independently started service instances sharing one SQLite store have
-different memory keys, even within one process. A token issued by one is
-refused by the other; the deployment must use one service instance for this
-browser boundary or route the whole ceremony to the
-issuing process. No shared plaintext key file or cross-process key discovery
-is implied. If cross-process completion is required, it needs a separately
-reviewed secret-distribution design before enabling that deployment.
+Two current-version login instances cannot share one SQLite store while one
+is live. An independently started instance with another store has a different
+memory key and refuses the first instance's token. No shared plaintext key
+file or cross-process key discovery is implied. If multi-instance completion
+is required, it needs a separately reviewed design before that deployment.
 
 The current `Clock_rewound` check uses the newest durable pre-login row. Once
 anonymous rows disappear, there is no such row. Use the OS monotonic clock
@@ -184,11 +196,10 @@ the whole transaction. Cleanup of expired digest rows is allowed only
 within an authorized completion or bounded maintenance, never on an anonymous
 request. SQLite's unique constraint resolves concurrent completions across
 connections, including two live challenges of one context. A digest row from
-an older instance must be retained until maintenance can establish that its
-issuer is gone; a clock value from another boot alone is not safe evidence
-for deletion. Offline maintenance under exclusive store custody can remove
-rows from instances whose keys were discarded. This growth is caused by
-completed authenticated logins, never by anonymous starts.
+an older instance is removed only after exclusive login custody establishes
+that no cooperating issuer remains. A clock value from another boot alone is
+not safe evidence for deletion. This growth is caused by completed
+authenticated operations, never by anonymous starts.
 
 ## Contract changes and limits
 
@@ -198,9 +209,9 @@ completed authenticated logins, never by anonymous starts.
 - `Local_login.DEPENDENCIES` must supply an injectable monotonic clock in
   addition to its wall clock. `Browser_routes.Make` uses the same dependency;
   tests must drive both clocks independently. The core `seuil` API stays as is.
-- Context and challenge tokens from before a process restart refuse. A
-  request served by a different process also refuses unless routing affinity
-  is provided.
+- Context and challenge tokens from before a process restart refuse. A second
+  current-version login instance on the same store refuses startup while the
+  first is live.
 - `Rate_limited` and `Capacity_exhausted` no longer describe anonymous browser
   context issuance. Schema version 19 removes the legacy quota table and its constructor;
   no browser route uses a durable anonymous context.
