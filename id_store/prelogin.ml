@@ -35,36 +35,43 @@ let one_count = function
      | _ -> Error Unavailable)
   | _ -> Error Unavailable
 
+let admission c ~now =
+  let* latest = Connection.select c
+      "SELECT count(*), max(created_at) FROM prelogin_contexts WHERE created_at > ?1 AND expires_at > ?2"
+      [Connection.Int (now - 60); Connection.Int now]
+      |> Result.map_error (fun _ -> Unavailable) in
+  let* rate, _ = one_count latest in
+  let* newest = Connection.select c
+      "SELECT coalesce(sum(CASE WHEN consumed_at IS NULL THEN 1 ELSE 0 END), 0), max(created_at) FROM prelogin_contexts WHERE expires_at > ?1"
+      [Connection.Int now] |> Result.map_error (fun _ -> Unavailable) in
+  let* live, max_created = one_count newest in
+  if (match max_created with Some created -> created > now | None -> false) then Error Clock_rewound
+  else if rate >= max_rate then Error Rate_limited
+  else if live >= max_live then Error Capacity_exhausted
+  else Ok ()
+
 let create c ~now ~handle ~csrf =
   if not (valid_time now) || String.length handle < 32 || String.length csrf < 32
      || String.equal handle csrf then Error Invalid_input
   else
-    let run () =
-      let* _ = Connection.run c "DELETE FROM prelogin_contexts WHERE expires_at <= ?1"
-          [Connection.Int now] |> Result.map_error (fun _ -> Unavailable) in
-      let* latest = Connection.select c
-          "SELECT count(*), max(created_at) FROM prelogin_contexts WHERE created_at > ?1"
-          [Connection.Int (now - 60)] |> Result.map_error (fun _ -> Unavailable) in
-      let* rate, _ = one_count latest in
-      let* newest = Connection.select c
-          "SELECT coalesce(sum(CASE WHEN consumed_at IS NULL THEN 1 ELSE 0 END), 0), max(created_at) FROM prelogin_contexts"
-          [] |> Result.map_error (fun _ -> Unavailable) in
-      let* live, max_created = one_count newest in
-      if (match max_created with Some created -> created > now | None -> false) then Ok (Error Clock_rewound)
-      else if rate >= max_rate then Ok (Error Rate_limited)
-      else if live >= max_live then Ok (Error Capacity_exhausted)
-      else
+    let preflight = admission c ~now in
+    match preflight with
+    | Error denial -> Error denial
+    | Ok () ->
+      let run () =
+        let* () = admission c ~now in
+        let* _ = Connection.run c "DELETE FROM prelogin_contexts WHERE expires_at <= ?1"
+            [Connection.Int now] |> Result.map_error (fun _ -> Unavailable) in
         let* changed = Connection.run c
             "INSERT INTO prelogin_contexts (handle_hash, csrf_hash, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)"
             [Connection.Blob (hash handle); Connection.Blob (hash csrf);
              Connection.Int now; Connection.Int (now + max_age)]
             |> Result.map_error (fun _ -> Unavailable) in
-        if changed = 1 then Ok (Ok ()) else Error Unavailable
-    in
-    match Connection.immediate c run with
-    | Ok (Ok result) -> result
-    | Ok (Error denial) -> Error denial
-    | Error _ -> Error Unavailable
+        if changed = 1 then Ok () else Error Unavailable
+      in
+      match Connection.immediate c run with
+      | Ok result -> result
+      | Error _ -> Error Unavailable
 
 let live_challenge c ~now ~handle ~csrf =
   if not (valid_time now) || handle = "" || csrf = "" then Error Refused

@@ -6,6 +6,12 @@
 
 (test
  (package seuil-id)
+ (name prelogin_refusal)
+ (modules prelogin_refusal)
+ (libraries seuil-id.store alcotest unix threads))
+
+(test
+ (package seuil-id)
  (name challenge_clock_drift)
  (modules challenge_clock_drift)
  (libraries seuil seuil-id.store alcotest unix threads))
