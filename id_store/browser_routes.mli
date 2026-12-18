@@ -88,7 +88,7 @@ module Make (Dependencies : Local_login.DEPENDENCIES) : sig
   val start_with_onboarding : database:string -> issuer:string -> rp_id:string ->
     host:string -> mono_clock:(unit -> Mtime.t) -> (t,unit) result
   (** Default-off dedicated invitation registration profile. Fixed page creates
-      its own prelogin pair under the original ingress deadline. POST requires
+      its own sealed browser context without a database write. POST requires
       exact Origin, X-ID-Onboarding:1, strict JSON and own cookie/CSRF before any
       invitation/subject lookup. The JavaScript page submits with fetch;
       [form-action 'none'] blocks native submission, and the form explicitly
@@ -99,7 +99,7 @@ module Make (Dependencies : Local_login.DEPENDENCIES) : sig
     database:string -> issuer:string -> rp_id:string -> host:string ->
     profile:string -> mono_clock:(unit -> Mtime.t) -> (t, unit) result
   (** Opt-in consumer-admission profile over an existing migrated database.
-      Reuses the same prelogin, Origin, framing, strict JSON, cookie/CSRF and
+      Reuses the same sealed context, Origin, framing, strict JSON, cookie/CSRF and
       one-use WebAuthn routes as [start_with_onboarding]. The caller must issue
       an invitation through [Consumer_onboarding.issue] after its own admission
       decision and durable subject mapping; this facade issues none. It creates

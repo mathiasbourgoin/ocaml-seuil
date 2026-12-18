@@ -49,6 +49,18 @@ let fresh_handle () =
 
 let hash secret = Adapters.digest_bytes (Seuil.hash_token secret)
 
+let scope_live ~mono_ns = function
+  | None -> Ok ()
+  | Some scope ->
+    if Int64.compare (mono_ns ())
+        (Sealed_prelogin.context_expires_ns scope) < 0 then Ok ()
+    else Error Refused
+
+let scoped_transaction c ~mono_ns browser f =
+  match browser with
+  | None -> Connection.joined c f
+  | Some _ -> Connection.immediate ~before_commit:(fun () -> scope_live ~mono_ns browser) c f
+
 (* The grant probe is not itself authority. A generic Seuil grant can exist
    without a local issuance audit; that second check is mandatory below. *)
 let grant_row c ~grant_hash ~now =
@@ -103,13 +115,14 @@ let one_context_slot c ~grant_hash ~now =
     [ Blob grant_hash ]) in
   match rows with [ [ Some "0" ] ] -> Ok () | _ -> Error Refused
 
-let insert_context c t ~grant_hash ~subject ~handle ~challenge ~now ~expires_at =
+let insert_context c t ~grant_hash ~subject ~handle ~challenge ~now ~expires_at ~browser =
   let* changed = unavailable (Connection.run c
     "INSERT INTO enrolment_contexts \
-     (handle_hash, grant_hash, challenge_hash, subject, rp_id, origin, require_uv, created_at, expires_at) \
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8)"
+     (handle_hash, grant_hash, challenge_hash, subject, rp_id, origin, require_uv, created_at, expires_at, browser_scope_hash) \
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9)"
     [ Blob (hash handle); Blob grant_hash; Blob (hash challenge); Text subject;
-      Text t.relying_party.rp_id; Text t.relying_party.origin; Real now; Real expires_at ]) in
+      Text t.relying_party.rp_id; Text t.relying_party.origin; Real now; Real expires_at;
+      (match browser with None -> Null | Some scope -> Blob (Sealed_prelogin.context_hash scope)) ]) in
   if changed = 1 then Ok () else Error Refused
 
 let require_bootstrap_access c ~grant_hash ~bootstrap =
@@ -120,10 +133,11 @@ let require_bootstrap_access c ~grant_hash ~bootstrap =
       [ Blob grant_hash ]) in
     match rows with [ [ Some "0" ] ] -> Ok () | _ -> Error Refused
 
-let begin_internal c t ~bootstrap ~replacement ~grant_secret =
+let begin_internal c t ~bootstrap ~replacement ~grant_secret ~browser ~mono_ns =
   let grant_hash = hash grant_secret in
-  let committed = Connection.joined c (fun () ->
+  let committed = scoped_transaction c ~mono_ns browser (fun () ->
     let* observed_us = clock (Recovery_clock.observe c) in
+    let* () = scope_live ~mono_ns browser in
     let now = float_of_int observed_us /. 1_000_000. in
     let* () = require_bootstrap_access c ~grant_hash ~bootstrap in
     let* subject, grant_expiry = grant_row c ~grant_hash ~now in
@@ -139,7 +153,7 @@ let begin_internal c t ~bootstrap ~replacement ~grant_secret =
     let expires_at = min (float_of_int grant_expiry) (now +. 60.) in
     if expires_at <= now then Error Refused
     else
-      let* () = insert_context c t ~grant_hash ~subject ~handle ~challenge ~now ~expires_at in
+      let* () = insert_context c t ~grant_hash ~subject ~handle ~challenge ~now ~expires_at ~browser in
       Ok { handle; challenge }) in
   match committed with
   | Ok (Ok result) -> Ok result
@@ -147,33 +161,46 @@ let begin_internal c t ~bootstrap ~replacement ~grant_secret =
   | Error error -> Error (Unavailable error)
 
 let begin_on_connection c t ~bootstrap ~grant_secret =
-  begin_internal c t ~bootstrap ~replacement:false ~grant_secret
+  begin_internal c t ~bootstrap ~replacement:false ~grant_secret ~browser:None
+    ~mono_ns:(fun () -> 0L)
 let begin_replacement_on_connection c t ~grant_secret =
-  begin_internal c t ~bootstrap:false ~replacement:true ~grant_secret
+  begin_internal c t ~bootstrap:false ~replacement:true ~grant_secret ~browser:None
+    ~mono_ns:(fun () -> 0L)
 
 let begin_ t ~grant_secret =
   let* c = Result.map_error (fun error -> Path_refusal error) (Local_db.open_current t.location) in
   Fun.protect ~finally:(fun () ->
     try ignore (Connection.close c) with Sys.Break | Out_of_memory -> ()) (fun () ->
-    let* () = clock (Recovery_clock.preflight c) in
+    let* _ = clock (Recovery_clock.read c) in
     begin_on_connection c t ~bootstrap:false ~grant_secret)
+
+let begin_browser t ~grant_secret ~browser ~mono_ns =
+  let* c = Result.map_error (fun error -> Path_refusal error) (Local_db.open_current t.location) in
+  Fun.protect ~finally:(fun () ->
+    try ignore (Connection.close c) with Sys.Break | Out_of_memory -> ()) (fun () ->
+    let* _ = clock (Recovery_clock.read c) in
+    let* () = Result.map_error (fun _ -> Refused)
+      (Consumed_scope.unused c ~scope_hash:(Sealed_prelogin.context_hash browser)) in
+    begin_internal c t ~bootstrap:false ~replacement:false ~grant_secret
+      ~browser:(Some browser) ~mono_ns)
 
 type context = { handle_hash : string; challenge_hash : string; created_at : float; expires_at : float }
 
-let live_context c t ~grant_hash ~subject ~context_handle ~now =
+let live_context c t ~grant_hash ~subject ~context_handle ~now ~browser =
   let handle_hash = hash context_handle in
   let* rows = unavailable (Connection.select c
-    "SELECT challenge_hash, subject, rp_id, origin, require_uv, created_at, expires_at \
+    "SELECT challenge_hash, subject, rp_id, origin, require_uv, created_at, expires_at, browser_scope_hash \
      FROM enrolment_contexts WHERE handle_hash = ?1 AND grant_hash = ?2 AND closed_at IS NULL"
     [ Blob handle_hash; Blob grant_hash ]) in
   match rows with
   | [ [ Some challenge_hash; Some stored_subject; Some rp_id; Some origin;
-        Some uv; Some created; Some expires ] ] ->
+        Some uv; Some created; Some expires; stored_scope ] ] ->
     (match float_of_string_opt created, float_of_string_opt expires with
     | Some created_at, Some expires_at
       when String.length challenge_hash = 32 && stored_subject = subject
         && rp_id = t.relying_party.rp_id && origin = t.relying_party.origin
-        && uv = "1" && Float.is_finite created_at && Float.is_finite expires_at
+        && uv = "1" && stored_scope = Option.map Sealed_prelogin.context_hash browser
+        && Float.is_finite created_at && Float.is_finite expires_at
         && created_at <= now && now < expires_at && created_at < expires_at ->
       Ok { handle_hash; challenge_hash; created_at; expires_at }
     | _ -> Error Refused)
@@ -254,17 +281,18 @@ let record_redemption c ~grant_hash ~context ~subject ~now =
     [ Blob grant_hash; Blob context.handle_hash; Text subject; Real now ]) in
   if changed = 1 then Ok () else Error Refused
 
-let finish_internal c t ~bootstrap ~old_credential ~grant_secret ~context_handle ~response =
+let finish_internal c t ~bootstrap ~old_credential ~grant_secret ~context_handle ~response ~browser ~mono_ns =
   let grant_digest = Seuil.hash_token grant_secret in
   let grant_hash = Adapters.digest_bytes grant_digest in
-  match Connection.joined c (fun () ->
+  match scoped_transaction c ~mono_ns browser (fun () ->
       let* observed_us = clock (Recovery_clock.observe c) in
+      let* () = scope_live ~mono_ns browser in
       let now = float_of_int observed_us /. 1_000_000. in
       let* () = require_bootstrap_access c ~grant_hash ~bootstrap in
       let* subject, grant_expiry = grant_row c ~grant_hash ~now in
       let* () = require_local_audit c ~grant_hash ~subject ~expiry:grant_expiry in
       let* () = not_invalidated c grant_hash in
-      let* context = live_context c t ~grant_hash ~subject ~context_handle ~now in
+      let* context = live_context c t ~grant_hash ~subject ~context_handle ~now ~browser in
       let* () = if context.expires_at <= float_of_int grant_expiry then Ok () else Error Refused in
       let* () = match old_credential with None -> no_active_passkey c subject | Some _ -> Ok () in
       let challenge_store, challenge_failure = scoped_challenge_storage c t ~context ~now in
@@ -299,20 +327,36 @@ let finish_internal c t ~bootstrap ~old_credential ~grant_secret ~context_handle
         | None, None, Ok _ -> Error Refused in
       let* () = close_context c ~grant_hash ~context ~now in
       let* () = record_redemption c ~grant_hash ~context ~subject ~now in
+      let* () = match browser with
+        | None -> Ok ()
+        | Some scope -> Result.map_error (fun _ -> Refused)
+            (Consumed_scope.insert c
+               ~scope_hash:(Sealed_prelogin.context_hash scope)
+               ~key_id:(Sealed_prelogin.context_key_id scope)
+               ~expires_ns:(Sealed_prelogin.context_expires_ns scope)) in
       Ok credential_id) with
   | Ok (Ok credential_id) -> Ok credential_id
   | Ok (Error error) -> Error error
   | Error error -> Error (Indeterminate error)
 
 let finish_on_connection c t ~bootstrap ~grant_secret ~context_handle ~response =
-  finish_internal c t ~bootstrap ~old_credential:None ~grant_secret ~context_handle ~response
+  finish_internal c t ~bootstrap ~old_credential:None ~grant_secret ~context_handle
+    ~response ~browser:None ~mono_ns:(fun () -> 0L)
 let finish_replacement_on_connection c t ~old_credential ~grant_secret ~context_handle ~response =
   finish_internal c t ~bootstrap:false ~old_credential:(Some old_credential)
-    ~grant_secret ~context_handle ~response
+    ~grant_secret ~context_handle ~response ~browser:None ~mono_ns:(fun () -> 0L)
 
 let finish t ~grant_secret ~context_handle ~response =
   let* c = Result.map_error (fun error -> Path_refusal error) (Local_db.open_current t.location) in
   Fun.protect ~finally:(fun () ->
     try ignore (Connection.close c) with Sys.Break | Out_of_memory -> ()) (fun () ->
-    let* () = clock (Recovery_clock.preflight c) in
+    let* _ = clock (Recovery_clock.read c) in
     finish_on_connection c t ~bootstrap:false ~grant_secret ~context_handle ~response)
+
+let finish_browser t ~grant_secret ~context_handle ~response ~browser ~mono_ns =
+  let* c = Result.map_error (fun error -> Path_refusal error) (Local_db.open_current t.location) in
+  Fun.protect ~finally:(fun () ->
+    try ignore (Connection.close c) with Sys.Break | Out_of_memory -> ()) (fun () ->
+    let* _ = clock (Recovery_clock.read c) in
+    finish_internal c t ~bootstrap:false ~old_credential:None ~grant_secret
+      ~context_handle ~response ~browser:(Some browser) ~mono_ns)

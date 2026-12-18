@@ -33,8 +33,8 @@ module type S = sig
   val begin_assertion : t -> (string, Begin_error.t) result
   val create_browser_context : t -> fresh_csrf:(unit -> (string, unit) result) ->
     ((string * string), Context_error.t) result
-  val create_enrolment_context : t -> fresh_csrf:(unit -> (string, unit) result) ->
-    ((string * string), Prelogin.denial) result
+  val open_browser_context : t -> context:string -> csrf:string ->
+    (Sealed_prelogin.context, Begin_error.t) result
   val begin_browser_context : t -> context:string -> csrf:string ->
     (string, Begin_error.t) result
   val finish_assertion : t -> credential_id:string -> assertion:Seuil.assertion -> (string, Finish_error.t) result
@@ -217,21 +217,19 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
              | Error _ -> Error Context_error.Entropy_refused)
       with _ -> Error Context_error.Unavailable
 
-  let create_enrolment_context t ~fresh_csrf =
-    if t.closed then Error Prelogin.Unavailable
+  let open_browser_context t ~context ~csrf =
+    if t.closed then Error Begin_error.Closed
     else
       try
         let instant = Dependencies.now () in
-        if not (valid_time instant) then Error Prelogin.Invalid_input
+        if not (valid_time instant) then Error Begin_error.Invalid_time
         else
-          match Dependencies.fresh_session (), fresh_csrf () with
-          | Ok handle, Ok csrf ->
-            (match Prelogin.create t.connection ~now:(int_of_float instant)
-                     ~handle ~csrf with
-             | Ok () -> Ok (handle, csrf)
-             | Error reason -> Error reason)
-          | _ -> Error Prelogin.Invalid_input
-      with _ -> Error Prelogin.Unavailable
+          match Sealed_prelogin.open_context t.keyring
+                  ~now_ns:(Dependencies.mono_ns ())
+                  ~relying_party:t.relying_party ~csrf context with
+          | Ok opened -> Ok opened
+          | Error _ -> Error Begin_error.Context_refused
+      with _ -> Error Begin_error.Unavailable
 
   let begin_browser_context t ~context ~csrf =
     if t.closed then Error Begin_error.Closed

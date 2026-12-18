@@ -15,7 +15,8 @@
 
 val current_version : int
 (** The schema version this binary carries: the highest version its migrations
-    reach. Version17 adds unique, digest-only consumed pre-login scopes, with
+    reach. Version18 binds browser enrolment contexts to a sealed scope digest.
+    Version17 adds unique, digest-only consumed pre-login scopes, with
     public key ID and monotonic expiry metadata. Version16 adds dedicated
     consumer onboarding invitations and operations. Version15 adds dedicated
     hash-only onboarding invitations and

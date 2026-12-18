@@ -184,11 +184,13 @@ let migration_and_unique_scope () = with_database (fun path _ ->
   Fun.protect ~finally:(fun () -> ignore (Db.close c)) (fun () ->
     ignore (ok "remove v17 table" (Db.run c
       "DROP TABLE consumed_prelogin_scopes" []));
+    ignore (ok "remove v18 column" (Db.run c
+      "ALTER TABLE enrolment_contexts DROP COLUMN browser_scope_hash" []));
     ignore (ok "restore v16 marker" (Db.run c
       "UPDATE schema_version SET version = 16" []));
     let change = ok "upgrade v16" (Schema.migrate c) in
-    Alcotest.(check bool) "v16 to v17" true
-      (change.from_version = Some 16 && change.to_version = 17);
+    Alcotest.(check bool) "v16 to current" true
+      (change.from_version = Some 16 && change.to_version = Schema.current_version);
     Alcotest.(check bool) "layout validates" true
       (Schema.check_layout c = Ok ());
     let hash = String.make 32 'h' and id = String.make 16 'i' in

@@ -120,6 +120,13 @@ let after t seconds =
     | None -> Error Clock_refused
   with error when ordinary error -> Error Clock_refused
 
+let scope_live t browser =
+  try
+    if Int64.compare (Mtime.to_uint64_ns (t.mono_clock ()))
+        (Sealed_prelogin.context_expires_ns browser) < 0 then Ok ()
+    else Error Refused
+  with error when ordinary error -> Error Clock_refused
+
 let minimum a b = if Mtime.compare a b < 0 then a else b
 
 let token value =
@@ -141,7 +148,7 @@ let observed c t =
     (fun _ -> Clock_refused)
     (Recovery_clock.observe_with c ~now:t.now)
 
-let with_owned ?(phase = ref None) ~deadline t f =
+let with_owned ?(phase = ref None) ?scope ~deadline t f =
   if t.closed || Domain.self () <> t.owner then Error Refused
   else
     let* () = within t deadline in
@@ -161,6 +168,8 @@ let with_owned ?(phase = ref None) ~deadline t f =
           in
           let before_commit () =
             let* () = within t deadline in
+            let* () = match scope with
+              | None -> Ok () | Some browser -> scope_live t browser in
             let* us = observed c t in
             let* () = wall (float_of_int us /. 1_000_000.) in
             within t deadline
@@ -168,6 +177,8 @@ let with_owned ?(phase = ref None) ~deadline t f =
           match
             Connection.immediate ~before_commit c (fun () ->
                 let* () = within t deadline in
+                let* () = match scope with
+                  | None -> Ok () | Some browser -> scope_live t browser in
                 let* us = observed c t in
                 f c (float_of_int us /. 1_000_000.))
           with
@@ -206,6 +217,20 @@ let with_owned ?(phase = ref None) ~deadline t f =
         | Ok () -> Ok result
         | Error _ -> Error Indeterminate)
 
+let with_owned_readonly ~deadline t f =
+  if t.closed || Domain.self () <> t.owner then Error Refused
+  else
+    let* () = within t deadline in
+    let* c =
+      db (Local_db.open_current ~deadline:(t.mono_clock, deadline) t.location) in
+    Fun.protect ~finally:(fun () -> ignore (Connection.close c)) (fun () ->
+      let* () = within t deadline in
+      let* observed_us = Result.map_error (fun _ -> Clock_refused)
+          (Recovery_clock.read_with c ~now:t.now) in
+      let* result = f c (float_of_int observed_us /. 1_000_000.) in
+      let* () = within t deadline in
+      Ok result)
+
 let no_history c subject =
   let* rows =
     db
@@ -225,12 +250,11 @@ let count c sql values =
       | _ -> Error Store_unavailable)
   | _ -> Error Store_unavailable
 
-let browser_pair c ~now ~browser ~csrf =
-  if not (token browser && token csrf) then Error Refused
-  else
-    Result.map_error
-      (fun _ -> Refused)
-      (Prelogin.live_challenge c ~now:(int_of_float now) ~handle:browser ~csrf)
+let scope_hash browser = Sealed_prelogin.context_hash browser
+
+let unused_scope c browser =
+  Result.map_error (fun _ -> Refused)
+    (Consumed_scope.unused c ~scope_hash:(scope_hash browser))
 
 let prune_invitations ?limit c t now =
   let* _ =
@@ -344,10 +368,8 @@ let begin_ ~deadline t ~browser ~csrf ~invitation:secret =
      the invitation's immutable remaining lifetime narrow the write connection's
      SQL lock budget. The write transaction below revalidates every binding. *)
   let* custody_deadline, phase_deadline, custody_expires, phase_expires =
-    with_owned ~phase ~deadline t (fun c now ->
-        let* current = browser_pair c ~now ~browser ~csrf in
-        if Option.is_some current then Error Refused
-        else
+    with_owned ~phase ~scope:browser ~deadline t (fun c now ->
+        let* () = unused_scope c browser in
           let* _, invitation_expiry = invitation c t secret now in
           let custody_expires = min invitation_expiry (now +. 120.) in
           let phase_expires = min custody_expires (now +. 60.) in
@@ -376,30 +398,18 @@ let begin_ ~deadline t ~browser ~csrf ~invitation:secret =
   let deadline = minimum deadline (minimum custody_deadline phase_deadline) in
   let admitted = ref None in
   let result =
-    with_owned ~phase ~deadline t (fun c now ->
-        let* current = browser_pair c ~now ~browser ~csrf in
-        if Option.is_some current then Error Refused
-        else
+    with_owned ~phase ~scope:browser ~deadline t (fun c now ->
+        let* () = unused_scope c browser in
           let* subject, invitation_expiry = invitation c t secret now in
           if now >= phase_expires || invitation_expiry < custody_expires then
             Error Refused
           else
             let* () = no_history c subject in
             let* () = prune c t now in
-            let* retained =
-              count c
-                (sql t "SELECT count(*) FROM @operations WHERE \
-                 profile_hash=?1")
-                [ Blob t.profile_hash ]
-            in
-            let* recent =
-              count c
-                (sql t "SELECT count(*) FROM @operations WHERE \
-                 profile_hash=?1 AND created_at>?2")
-                [ Blob t.profile_hash; Real (now -. 60.) ]
-            in
-            if retained >= 256 then Error Busy
-            else if recent >= 20 then Error Rate_limited
+            let* attempts = count c
+              (sql t "SELECT count(*) FROM @operations WHERE invitation_hash=?1")
+              [ Blob (hash secret) ] in
+            if attempts >= 3 then Error Rate_limited
             else
               let* operation = fresh () in
               let* binding = fresh () in
@@ -424,7 +434,7 @@ let begin_ ~deadline t ~browser ~csrf ~invitation:secret =
                      [
                        Blob (hash operation);
                        Blob (hash binding);
-                       Blob (hash browser);
+                       Blob (scope_hash browser);
                        Blob (hash csrf);
                        Blob t.custody_hash;
                        Blob (hash secret);
@@ -439,13 +449,7 @@ let begin_ ~deadline t ~browser ~csrf ~invitation:secret =
                      ])
               in
               if changed <> 1 then Error Refused
-              else
-                let* () =
-                  Result.map_error
-                    (fun _ -> Refused)
-                    (Prelogin.bind_once c ~now:(int_of_float now)
-                       ~handle:browser ~csrf ~value:(hash operation))
-                in
+              else (
                 admitted :=
                   Some
                     {
@@ -454,7 +458,7 @@ let begin_ ~deadline t ~browser ~csrf ~invitation:secret =
                       phase_deadline;
                     };
                 Ok
-                  { operation; binding; challenge; subject; rp_id = t.rp.rp_id })
+                  { operation; binding; challenge; subject; rp_id = t.rp.rp_id }))
   in
   match (result, !admitted) with
   | (Ok _ | Error Indeterminate), Some slot -> (
@@ -498,7 +502,7 @@ type row = {
 }
 
 let row c t ~operation ~binding ~browser ~csrf =
-  if not (List.for_all token [ operation; binding; browser; csrf ]) then
+  if not (List.for_all token [ operation; binding; csrf ]) then
     Error Refused
   else
     let* rows =
@@ -512,7 +516,7 @@ let row c t ~operation ~binding ~browser ~csrf =
            [
              Blob (hash operation);
              Blob (hash binding);
-             Blob (hash browser);
+             Blob (scope_hash browser);
              Blob (hash csrf);
              Blob t.custody_hash;
              Blob t.profile_hash;
@@ -556,12 +560,7 @@ let pending c t ~now ~operation ~binding ~browser ~csrf phase =
   let expiry = min row.expires row.phase_expires in
   if row.stage <> "registration" || now >= expiry then Error Refused
   else
-    let* () =
-      Result.map_error
-        (fun _ -> Refused)
-        (Prelogin.matches_binding c ~now:(int_of_float now) ~handle:browser
-           ~csrf ~value:(hash operation))
-    in
+    let* () = unused_scope c browser in
     phase := Some expiry;
     Ok row
 
@@ -576,7 +575,7 @@ let effective t operation deadline =
 let finish ~deadline t ~browser ~csrf ~operation ~binding ~response =
   let* deadline = effective t operation deadline in
   let phase = ref None in
-  with_owned ~phase ~deadline t (fun c now ->
+  with_owned ~phase ~scope:browser ~deadline t (fun c now ->
       let* row = pending c t ~now ~operation ~binding ~browser ~csrf phase in
       let* () = no_history c row.subject in
       let storage =
@@ -638,14 +637,15 @@ let finish ~deadline t ~browser ~csrf ~operation ~binding ~response =
                   in
                   if changed = 1 then Ok () else Error Store_unavailable
             in
-            Result.map_error
-              (fun _ -> Refused)
-              (Prelogin.consume c ~now:(int_of_float now) ~handle:browser ~csrf))
+            Result.map_error (fun _ -> Refused)
+              (Consumed_scope.insert c ~scope_hash:(scope_hash browser)
+                 ~key_id:(Sealed_prelogin.context_key_id browser)
+                 ~expires_ns:(Sealed_prelogin.context_expires_ns browser)))
 
 let cancel ~deadline t ~browser ~csrf ~operation ~binding =
   let* deadline = effective t operation deadline in
   let phase = ref None in
-  with_owned ~phase ~deadline t (fun c now ->
+  with_owned ~phase ~scope:browser ~deadline t (fun c now ->
       let* _ = pending c t ~now ~operation ~binding ~browser ~csrf phase in
       let* changed =
         db
@@ -658,7 +658,7 @@ let cancel ~deadline t ~browser ~csrf ~operation ~binding =
       if changed = 1 then Ok () else Error Refused)
 
 let status ~deadline t ~browser ~csrf ~operation ~binding =
-  with_owned ~deadline t (fun c now ->
+  with_owned_readonly ~deadline t (fun c now ->
       match row c t ~operation ~binding ~browser ~csrf with
       | Error Refused -> Ok Unknown
       | Error error -> Error error

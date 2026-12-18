@@ -34,10 +34,9 @@ module Make (Dependencies : Local_login.DEPENDENCIES) : sig
   val create_browser_context : t -> fresh_csrf:(unit -> (string, unit) result) ->
     ((string * string), Context_error.t) result
   (** Issue a sealed, five-minute browser context without a database write. *)
-  val create_enrolment_context :
-    t -> fresh_csrf:(unit -> (string, unit) result) ->
-    ((string * string), Prelogin.denial) result
-  (** Transitional durable enrolment context until its ceremony is migrated. *)
+  val open_browser_context : t -> context:string -> csrf:string ->
+    (Sealed_prelogin.context, Begin_error.t) result
+  (** Verify a live browser cookie and synchronizer without a database write. *)
   val begin_browser_context : t -> context:string -> csrf:string ->
     (string, Begin_error.t) result
   (** Issue a sealed challenge for a live, unused context without a write. *)

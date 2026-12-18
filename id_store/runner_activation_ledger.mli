@@ -29,6 +29,9 @@ val clock : Connection.t -> (int,error) result
 (** Observe the recovery clock inside the owned transaction. *)
 val preflight : Connection.t -> (unit,error) result
 (** Perform the legacy recovery-clock preflight. *)
+val read_preflight : Connection.t -> (unit,error) result
+(** Check the durable clock floor without advancing it before browser session
+    authentication. The authorized transaction observes the clock again. *)
 val changed : (int,'e) result -> (unit,error) result
 (** Require exactly one changed row. *)
 val configure_verifier : database:string -> issuer:string -> audience:string ->

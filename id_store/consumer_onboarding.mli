@@ -59,14 +59,15 @@ val issue :
     owns account mapping, quotas and bot controls. *)
 
 val begin_ :
-  deadline:Mtime.t -> t -> browser:string -> csrf:string ->
+  deadline:Mtime.t -> t -> browser:Sealed_prelogin.context -> csrf:string ->
   invitation:string -> (begin_result, error) result
-(** Requires a live prelogin pair and prior transport Origin/framing checks.
-    Binds subject, profile, browser, RP/origin, UV and a 60s challenge.  The
-    pending operation is durable and bounded by capacity and rate limits. *)
+(** Requires a verified sealed browser context, valid invitation and prior
+    transport Origin/framing checks. Binds subject, profile, browser,
+    RP/origin, UV and a 60-second challenge. At most three operations are
+    retained per invitation. *)
 
 val finish :
-  deadline:Mtime.t -> t -> browser:string -> csrf:string ->
+  deadline:Mtime.t -> t -> browser:Sealed_prelogin.context -> csrf:string ->
   operation:string -> binding:string ->
   response:Seuil.registration_response -> (unit, error) result
 (** Genuine UV ceremony.  First credential insertion, invitation/challenge
@@ -84,12 +85,12 @@ val provenance :
     passkey revocation or replacement.  No migration is performed. *)
 
 val cancel :
-  deadline:Mtime.t -> t -> browser:string -> csrf:string ->
+  deadline:Mtime.t -> t -> browser:Sealed_prelogin.context -> csrf:string ->
   operation:string -> binding:string -> (unit, error) result
 (** Cancel only the original pending operation. *)
 
 val status :
-  deadline:Mtime.t -> t -> browser:string -> csrf:string ->
+  deadline:Mtime.t -> t -> browser:Sealed_prelogin.context -> csrf:string ->
   operation:string -> binding:string -> (status, error) result
 (** Exact short-lived receipt; [Unknown] does not imply rollback. *)
 

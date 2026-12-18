@@ -5,7 +5,7 @@ daemon. It provides no TLS, proxy trust, discovery, consumer installation or own
 allowlist. Use an isolated browser integration environment for HTTPS and consumer proof;
 do not expose the HTTP port publicly.
 
-## Login and shared pre-login capacity
+## Browser pre-login and authorized limits
 
 Ordinary login starts and assertion begins seal tokens in memory and do not
 write to SQLite. Completion requires a valid registered credential signature
@@ -16,14 +16,14 @@ independent service instances. Five assertion-verification failures for one know
 in a 60-second window temporarily block that credential; the in-memory count
 resets on restart and does not guarantee its availability.
 
-Enrolment and onboarding still use a shared SQLite pre-login quota: 20 new
-contexts per rolling minute and 256 live contexts across anonymous callers.
-Refusals at the quota use read-only checks, and admitted requests recheck under
-the writer lock. The service has no trustworthy external client identity from
-proxy-forwarded requests. Apply ingress admission before forwarding, and keep
-untrusted local clients away from the loopback surface. The limits do not
-bound request-processing cost. Exposure beyond this isolated profile is
-unsupported. See the [security policy](../SECURITY.md).
+Enrolment and onboarding page views issue sealed contexts without a database
+write. Valid grants and invitations authorize registration state. An
+onboarding invitation permits at most three attempts; passkey addition is
+bounded per authenticated session. The service has no trustworthy external
+client identity from proxy-forwarded requests. Apply ingress admission before
+forwarding, and keep untrusted local clients away from the loopback surface.
+These bounds do not limit anonymous request-processing cost. Exposure beyond
+this isolated profile is unsupported. See the [security policy](../SECURITY.md).
 
 Supported positional grammar:
 
