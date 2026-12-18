@@ -45,6 +45,7 @@
   session
   webauthn
   failure_tracker
+  login_custody
   local_login
   browser_login
   browser_routes
@@ -57,6 +58,7 @@
   spawn)
  (private_modules
   consumed_scope
+  login_custody
   sealed_challenge_store
   enrolment_transaction
   recovery_transaction

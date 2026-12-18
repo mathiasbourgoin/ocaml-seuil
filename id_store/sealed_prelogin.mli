@@ -48,6 +48,10 @@ val context_hash : context -> string
 val context_key_id : context -> string
 (** The public 16-byte identifier of the key which authenticated the context. *)
 
+val active_key_id : keyring -> string
+(** The public identifier of the newly generated active key, for refusing a
+    startup collision with a consumed digest from an earlier instance. *)
+
 val context_expires_ns : context -> int64
 (** The exclusive monotonic expiry of this context. *)
 

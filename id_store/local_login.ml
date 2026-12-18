@@ -54,6 +54,7 @@ end
 module Make (Dependencies : DEPENDENCIES) : S = struct
   type t = { connection : Connection.t; relying_party : Seuil.relying_party;
              keyring : Sealed_prelogin.keyring;
+             custody : Login_custody.t;
              failures : Failure_tracker.t; mutable closed : bool }
 
   module Start_error = struct
@@ -88,20 +89,40 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
   let max_instant = float_of_int (max_int - 604_800)
   let valid_time now = Float.is_finite now && now >= 0. && now < max_instant
 
+  let with_custody database run =
+    match Login_custody.acquire database with
+    | Error _ -> Error Start_error.Unavailable
+    | Ok custody ->
+      let delivered = ref false in
+      Fun.protect ~finally:(fun () ->
+        if not !delivered then ignore (Login_custody.close custody)) (fun () ->
+        match run custody with
+        | Ok _ as result -> delivered := true; result
+        | Error _ as result -> result)
+
   let start ~database ~rp_id ~origin =
     if not (hygienic rp_id && hygienic origin) then Error Start_error.Configuration_hygiene_rejected
     else
+      with_custody database (fun custody ->
       match Sealed_prelogin.create_keyring ~fresh:Dependencies.fresh_bytes with
       | Error _ -> Error Start_error.Unavailable
       | Ok keyring -> try
         match Schema.open_for_service database with
         | Ok connection ->
-          Ok { connection; relying_party = { Seuil.rp_id; origin; require_user_verification = true };
-               keyring; failures = Failure_tracker.create (); closed = false }
+          (match Login_custody.check custody database with
+          | Error _ -> ignore (Connection.close connection); Error Start_error.Unavailable
+          | Ok () -> match Consumed_scope.key_id_absent connection
+                            ~key_id:(Sealed_prelogin.active_key_id keyring) with
+          | Error _ -> ignore (Connection.close connection); Error Start_error.Unavailable
+          | Ok () -> match Consumed_scope.clear_on_start connection with
+          | Ok () ->
+            Ok { connection; relying_party = { Seuil.rp_id; origin; require_user_verification = true };
+                 keyring; custody; failures = Failure_tracker.create (); closed = false }
+          | Error _ -> ignore (Connection.close connection); Error Start_error.Unavailable)
         | Error (Schema.Absent _ | Schema.Older _ | Schema.Newer _ | Schema.Malformed _) ->
           Error Start_error.Store_refused
         | Error (Schema.Unavailable _) -> Error Start_error.Unavailable
-      with _ -> Error Start_error.Unavailable
+      with _ -> Error Start_error.Unavailable)
 
   let start_before ~now ~deadline ~database ~rp_id ~origin =
     let callback_failure = ref None in
@@ -115,6 +136,7 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
         Error Start_error.Configuration_hygiene_rejected
       else if Mtime.compare (now ()) deadline >= 0 then Error Start_error.Unavailable
       else
+        with_custody database (fun custody ->
         match Sealed_prelogin.create_keyring ~fresh:Dependencies.fresh_bytes with
         | Error _ -> Error Start_error.Unavailable
         | Ok keyring ->
@@ -123,6 +145,23 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
             Error Start_error.Store_refused
         | Error (Schema.Unavailable _) -> Error Start_error.Unavailable
         | Ok connection ->
+            let custody_checked = match Login_custody.check custody database with
+              | Ok () -> true | Error _ -> false in
+            if not custody_checked then (
+              ignore (Connection.close connection); Error Start_error.Unavailable)
+            else
+            let cleared = match Connection.Foreign_primary.capture
+                (fun () ->
+                  match Consumed_scope.key_id_absent connection
+                          ~key_id:(Sealed_prelogin.active_key_id keyring) with
+                  | Error _ -> Error Consumed_scope.Refused
+                  | Ok () -> Consumed_scope.clear_on_start connection) with
+              | Ok value -> value
+              | Error primary -> Connection.Foreign_primary.after_cleanup primary
+                  (fun () -> ignore (Connection.close connection)) in
+            if cleared <> Ok () then (
+              ignore (Connection.close connection); Error Start_error.Unavailable)
+            else
             let delivered = match Connection.Foreign_primary.capture
                 (fun () -> Mtime.compare (now ()) deadline < 0) with
               | Ok value -> value
@@ -141,7 +180,7 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
               | Ok (Error _) -> ignore (Connection.close connection); Error Start_error.Unavailable
               | Ok (Ok connection) ->
                   Ok {connection; relying_party={Seuil.rp_id;origin;require_user_verification=true};
-                      keyring;failures=Failure_tracker.create ();closed=false})
+                      keyring;custody;failures=Failure_tracker.create ();closed=false}))
     in
     match !callback_failure with Some primary -> Connection.Foreign_primary.propagate primary | None -> outcome
 
@@ -397,7 +436,11 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
     else
       try
         match Connection.close t.connection with
-        | Ok () -> t.closed <- true; Ok ()
+        | Ok () ->
+          t.closed <- true;
+          (match Login_custody.close t.custody with
+          | Ok () -> Ok ()
+          | Error _ -> Error Close_error.Unavailable)
         | Error _ -> Error Close_error.Unavailable
       with _ -> Error Close_error.Unavailable
 end

@@ -282,6 +282,181 @@ let consumed_race_rechecked_before_credential_lookup () = with_database (fun pat
     Alcotest.(check bool) "credential not read after racing consumption" false !looked_up;
     Alcotest.(check int) "no session on raced context" 0 (count path "sessions")))
 
+let consumed_scope_cleanup () = with_database (fun path key ->
+  mono := 1_000_000_000_000L;
+  let first_entropy_counter = !entropy_counter in
+  let separate_process_refused () =
+    let executable = Sys.executable_name in
+    let args = [|executable; "--custody-probe"; path;
+                  string_of_int (first_entropy_counter + 100)|] in
+    let pid = Unix.create_process executable args Unix.stdin Unix.stdout Unix.stderr in
+    match Unix.waitpid [] pid with
+    | _, Unix.WEXITED 0 -> true
+    | _ -> false in
+  let start () = ok "start" (Login.start ~database:path ~rp_id:"id.example"
+      ~origin:"https://id.example") in
+  let login = start () in
+  let complete count =
+    let context, csrf = ok "context" (Login.create_browser_context login
+        ~fresh_csrf:(fun () -> Ok (String.make 64 'C'))) in
+    let challenge = ok "challenge" (Login.begin_browser_context login
+        ~context ~csrf) in
+    let completed = Login.finish_browser_context login ~context ~csrf
+      ~credential_id:"credential-1"
+      ~assertion:(assertion ~key ~challenge ~count)
+      ~fresh_csrf:(fun () -> Ok (String.make 64 'Z')) in
+    (match completed with
+     | Ok _ -> ()
+     | Error Login.Finish_error.Context_refused -> Alcotest.fail "finish context refused"
+     | Error Login.Finish_error.Credential_refused -> Alcotest.fail "finish credential refused"
+     | Error (Login.Finish_error.Assertion_refused _) -> Alcotest.fail "finish assertion refused"
+     | Error Login.Finish_error.Counter_refused -> Alcotest.fail "finish counter refused"
+     | Error _ -> Alcotest.fail "finish unavailable");
+    context, csrf, challenge in
+  let first, first_csrf, first_challenge = complete 1 in
+  Alcotest.(check bool) "second live instance refused" true
+    (match Login.start ~database:path ~rp_id:"id.example"
+       ~origin:"https://id.example" with
+     | Error Login.Start_error.Unavailable -> true
+     | Ok second -> ignore (Login.close second); false
+     | Error _ -> false);
+  let busy_deadline = Mtime.of_uint64_ns (Int64.add !mono 60_000_000_000L) in
+  Alcotest.(check bool) "timed second live instance refused" true
+    (match Login.start_before ~now:(fun () -> Mtime.of_uint64_ns !mono)
+       ~deadline:busy_deadline ~database:path ~rp_id:"id.example"
+       ~origin:"https://id.example" with
+     | Error Login.Start_error.Unavailable -> true
+     | Ok second -> ignore (Login.close second); false
+     | Error _ -> false);
+  Alcotest.(check bool) "separate process cannot clear live scopes" true
+    (separate_process_refused ());
+  Alcotest.(check int) "failed second startup retained live digest" 1
+    (count path "consumed_prelogin_scopes");
+  let _second = complete 2 in
+  Alcotest.(check int) "two live digests kept" 2
+    (count path "consumed_prelogin_scopes");
+  Alcotest.(check bool) "live digest still blocks replay" true
+    (match Login.finish_browser_context login ~context:first ~csrf:first_csrf
+       ~credential_id:"credential-1"
+       ~assertion:(assertion ~key ~challenge:first_challenge ~count:3)
+       ~fresh_csrf:(fun () -> Ok (String.make 64 'Z')) with
+     | Error Login.Finish_error.Context_refused -> true | _ -> false);
+  mono := Int64.add !mono 301_000_000_000L;
+  let rejected_context, rejected_csrf = ok "rejected context"
+    (Login.create_browser_context login
+       ~fresh_csrf:(fun () -> Ok (String.make 64 'C'))) in
+  let rejected_challenge = ok "rejected challenge"
+    (Login.begin_browser_context login ~context:rejected_context
+       ~csrf:rejected_csrf) in
+  Alcotest.(check bool) "failed completion rolls back expiry purge" true
+    (match Login.finish_browser_context login ~context:rejected_context
+       ~csrf:rejected_csrf ~credential_id:"credential-1"
+       ~assertion:(assertion ~key ~challenge:rejected_challenge ~count:3)
+       ~fresh_csrf:(fun () -> Error ()) with
+     | Error Login.Finish_error.Unavailable -> true | _ -> false);
+  Alcotest.(check int) "failed completion retained expired digests" 2
+    (count path "consumed_prelogin_scopes");
+  let last, last_csrf, _ = complete 3 in
+  Alcotest.(check int) "expired digests removed by successful login" 1
+    (count path "consumed_prelogin_scopes");
+  Alcotest.(check bool) "new live digest still blocks replay" true
+    (match Login.begin_browser_context login ~context:last ~csrf:last_csrf with
+     | Error Login.Begin_error.Context_refused -> true | _ -> false);
+  let standalone_challenge = ok "standalone challenge" (Login.begin_assertion login) in
+  let standalone_signed = assertion ~key ~challenge:standalone_challenge ~count:4 in
+  ignore (ok "standalone completion" (Login.finish_assertion login
+    ~credential_id:"credential-1" ~assertion:standalone_signed));
+  ignore (ok "close" (Login.close login));
+  let fresh_entropy_counter = !entropy_counter in
+  entropy_counter := first_entropy_counter;
+  Alcotest.(check bool) "repeated key identifier refuses startup" true
+    (match Login.start ~database:path ~rp_id:"id.example"
+       ~origin:"https://id.example" with
+     | Error Login.Start_error.Unavailable -> true
+     | Ok repeated -> ignore (Login.close repeated); false
+     | Error _ -> false);
+  Alcotest.(check int) "collision retained prior digests" 2
+    (count path "consumed_prelogin_scopes");
+  entropy_counter := fresh_entropy_counter;
+  let filler = ok "open bulk fixture" (Db.open_ path) in
+  Fun.protect ~finally:(fun () -> ignore (Db.close filler)) (fun () ->
+    ignore (ok "insert bulk fixture" (Db.immediate filler (fun () ->
+      for index = 0 to 256 do
+        let hash = Bytes.make 32 '\000' in
+        Bytes.set_int64_be hash 24 (Int64.of_int index);
+        ignore (ok "bulk digest" (Db.run filler
+          "INSERT INTO consumed_prelogin_scopes (scope_hash,key_id,expires_mono_ns) VALUES (?1,?2,?3)"
+          [ Db.Blob (Bytes.unsafe_to_string hash);
+            Db.Blob (String.make 16 'F');
+            Db.Blob (String.make 8 '\000') ]))
+      done;
+      Ok ()))));
+  Alcotest.(check int) "bulk digests inserted" 259
+    (count path "consumed_prelogin_scopes");
+  let restarted = start () in
+  Alcotest.(check int) "previous instance digests removed at startup" 0
+    (count path "consumed_prelogin_scopes");
+  Alcotest.(check bool) "old sealed context refused after restart" true
+    (match Login.begin_browser_context restarted ~context:last ~csrf:last_csrf with
+     | Error Login.Begin_error.Context_refused -> true | _ -> false);
+  Alcotest.(check bool) "old standalone challenge refused after restart" true
+    (match Login.finish_assertion restarted ~credential_id:"credential-1"
+       ~assertion:standalone_signed with Error _ -> true | Ok _ -> false);
+  Alcotest.(check int) "old challenge made no session" 4 (count path "sessions");
+  let context, csrf = ok "fresh context" (Login.create_browser_context restarted
+      ~fresh_csrf:(fun () -> Ok (String.make 64 'C'))) in
+  let challenge = ok "fresh challenge" (Login.begin_browser_context restarted
+      ~context ~csrf) in
+  ignore (ok "fresh completion" (Login.finish_browser_context restarted
+    ~context ~csrf ~credential_id:"credential-1"
+    ~assertion:(assertion ~key ~challenge ~count:5)
+    ~fresh_csrf:(fun () -> Ok (String.make 64 'Z'))));
+  Alcotest.(check int) "new instance recorded a digest" 1
+    (count path "consumed_prelogin_scopes");
+  ignore (ok "close restarted" (Login.close restarted));
+  let deadline = Mtime.of_uint64_ns (Int64.add !mono 60_000_000_000L) in
+  let timed = ok "start before deadline" (Login.start_before
+      ~now:(fun () -> Mtime.of_uint64_ns !mono) ~deadline
+      ~database:path ~rp_id:"id.example" ~origin:"https://id.example") in
+  Fun.protect ~finally:(fun () -> ignore (Login.close timed)) (fun () ->
+    Alcotest.(check int) "timed startup removes previous digests" 0
+      (count path "consumed_prelogin_scopes");
+    Alcotest.(check bool) "timed startup refuses prior context" true
+      (match Login.begin_browser_context timed ~context ~csrf with
+       | Error Login.Begin_error.Context_refused -> true | _ -> false)))
+
+let context_free_replay_at_expiry_stays_consumed () = with_database (fun path key ->
+  mono := 1_000_000_000_000L;
+  mono_source := (fun () -> !mono);
+  let login = ok "start" (Login.start ~database:path ~rp_id:"id.example"
+      ~origin:"https://id.example") in
+  Fun.protect ~finally:(fun () ->
+    mono_source := (fun () -> !mono); ignore (Login.close login)) (fun () ->
+    let challenge = ok "challenge" (Login.begin_assertion login) in
+    let signed = assertion ~key ~challenge ~count:0 in
+    ignore (ok "first completion" (Login.finish_assertion login
+      ~credential_id:"credential-1" ~assertion:signed));
+    let near_expiry = Int64.add !mono 59_999_999_999L in
+    let expiry = Int64.add !mono 60_000_000_000L in
+    let calls = ref 0 in
+    mono_source := (fun () -> incr calls; near_expiry);
+    Alcotest.(check bool) "replay before expiry refused" true
+      (match Login.finish_assertion login ~credential_id:"credential-1"
+         ~assertion:signed with Error _ -> true | Ok _ -> false);
+    let samples_to_insert = !calls in
+    Alcotest.(check bool) "consume path sampled clock" true
+      (samples_to_insert >= 4);
+    calls := 0;
+    mono_source := (fun () ->
+      incr calls;
+      if !calls >= samples_to_insert then expiry else near_expiry);
+    Alcotest.(check bool) "replay crossing expiry refused" true
+      (match Login.finish_assertion login ~credential_id:"credential-1"
+         ~assertion:signed with Error _ -> true | Ok _ -> false);
+    Alcotest.(check int) "no replay session at boundary" 1 (count path "sessions");
+    Alcotest.(check int) "digest still records consumption" 1
+      (count path "consumed_prelogin_scopes")))
+
 let migration_and_unique_scope () = with_database (fun path _ ->
   let c = ok "open fixture" (Db.open_ path) in
   Fun.protect ~finally:(fun () -> ignore (Db.close c)) (fun () ->
@@ -384,7 +559,62 @@ let expiry_at_consumption_rolls_back () = with_database (fun path key ->
          ~credential_id:"credential-1" ~assertion:signed
          ~fresh_csrf:(fun () -> Ok (String.make 64 'z'))))))
 
-let () = Alcotest.run "sealed login" [
+let fcntl_probe_offset = 2_147_483_648
+
+let same_process_refusal_preserves_fcntl_lock () = with_database (fun path _ ->
+  let login = ok "start" (Login.start ~database:path ~rp_id:"id.example"
+      ~origin:"https://id.example") in
+  let descriptor = Unix.openfile path [Unix.O_RDWR] 0 in
+  Fun.protect ~finally:(fun () ->
+    ignore (Login.close login);
+    Unix.close descriptor) (fun () ->
+    ignore (Unix.lseek descriptor fcntl_probe_offset Unix.SEEK_SET);
+    Unix.lockf descriptor Unix.F_TLOCK 1;
+    let another_process_blocked () =
+      let executable = Sys.executable_name in
+      let pid = Unix.create_process executable
+        [|executable; "--fcntl-probe"; path|]
+        Unix.stdin Unix.stdout Unix.stderr in
+      match Unix.waitpid [] pid with
+      | _, Unix.WEXITED 0 -> true
+      | _ -> false in
+    Alcotest.(check bool) "control fcntl lock held" true
+      (another_process_blocked ());
+    Alcotest.(check bool) "second start refused" true
+      (match Login.start ~database:path ~rp_id:"id.example"
+         ~origin:"https://id.example" with
+       | Error Login.Start_error.Unavailable -> true
+       | Ok second -> ignore (Login.close second); false
+       | Error _ -> false);
+    Alcotest.(check bool) "second start preserved fcntl lock" true
+      (another_process_blocked ());
+    let deadline = Mtime.of_uint64_ns (Int64.add !mono 60_000_000_000L) in
+    Alcotest.(check bool) "timed second start refused" true
+      (match Login.start_before ~now:(fun () -> Mtime.of_uint64_ns !mono)
+         ~deadline ~database:path ~rp_id:"id.example"
+         ~origin:"https://id.example" with
+       | Error Login.Start_error.Unavailable -> true
+       | Ok second -> ignore (Login.close second); false
+       | Error _ -> false);
+    Alcotest.(check bool) "timed second start preserved fcntl lock" true
+      (another_process_blocked ())))
+
+let () =
+  if Array.length Sys.argv = 3 && Sys.argv.(1) = "--fcntl-probe" then (
+    let descriptor = Unix.openfile Sys.argv.(2) [Unix.O_RDWR] 0 in
+    ignore (Unix.lseek descriptor fcntl_probe_offset Unix.SEEK_SET);
+    let blocked = try Unix.lockf descriptor Unix.F_TLOCK 1; false with
+      | Unix.Unix_error ((Unix.EAGAIN | Unix.EACCES), _, _) -> true in
+    Unix.close descriptor;
+    exit (if blocked then 0 else 2));
+  if Array.length Sys.argv = 4 && Sys.argv.(1) = "--custody-probe" then (
+    entropy_counter := int_of_string Sys.argv.(3);
+    match Login.start ~database:Sys.argv.(2) ~rp_id:"id.example"
+        ~origin:"https://id.example" with
+    | Error Login.Start_error.Unavailable -> exit 0
+    | Ok second -> ignore (Login.close second); exit 2
+    | Error _ -> exit 3);
+  Alcotest.run "sealed login" [
   "login", [
     Alcotest.test_case "browser single use" `Quick browser_flow;
     Alcotest.test_case "restart and standalone" `Quick restart_and_standalone;
@@ -400,5 +630,11 @@ let () = Alcotest.run "sealed login" [
       invalid_tokens_never_begin_writer;
     Alcotest.test_case "racing consumption rechecked" `Quick
       consumed_race_rechecked_before_credential_lookup;
+    Alcotest.test_case "consumed scope cleanup" `Quick
+      consumed_scope_cleanup;
+    Alcotest.test_case "context-free replay at expiry" `Quick
+      context_free_replay_at_expiry_stays_consumed;
+    Alcotest.test_case "second start preserves fcntl lock" `Quick
+      same_process_refusal_preserves_fcntl_lock;
   ];
 ]
