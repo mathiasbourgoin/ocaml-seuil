@@ -86,7 +86,7 @@ let count path table =
 let check_empty path =
   List.iter (fun table ->
     Alcotest.(check int) (table ^ " empty") 0 (count path table))
-    [ "prelogin_contexts"; "webauthn_challenges";
+    [ "webauthn_challenges";
       "consumed_prelogin_scopes" ]
 
 let browser_flow () = with_database (fun path key ->
@@ -182,6 +182,15 @@ let flooding_and_failure_limit () = with_database (fun path key ->
 let migration_and_unique_scope () = with_database (fun path _ ->
   let c = ok "open fixture" (Db.open_ path) in
   Fun.protect ~finally:(fun () -> ignore (Db.close c)) (fun () ->
+    (* Reconstruct the v16 table before replaying migrations 17–19. *)
+    ignore (ok "restore v16 context table" (Db.run c
+      "CREATE TABLE prelogin_contexts (\
+       handle_hash BLOB PRIMARY KEY CHECK(length(handle_hash)=32),\
+       csrf_hash BLOB NOT NULL CHECK(length(csrf_hash)=32),\
+       created_at INTEGER NOT NULL,\
+       expires_at INTEGER NOT NULL CHECK(expires_at > created_at),\
+       challenge_hash BLOB CHECK(challenge_hash IS NULL OR length(challenge_hash)=32),\
+       consumed_at INTEGER) STRICT" []));
     ignore (ok "remove v17 table" (Db.run c
       "DROP TABLE consumed_prelogin_scopes" []));
     ignore (ok "remove v18 column" (Db.run c
@@ -197,6 +206,10 @@ let migration_and_unique_scope () = with_database (fun path _ ->
       (change.from_version = Some 16 && change.to_version = Schema.current_version);
     Alcotest.(check bool) "layout validates" true
       (Schema.check_layout c = Ok ());
+    Alcotest.(check bool) "legacy context table removed" true
+      (match Db.select c
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='prelogin_contexts'" [] with
+       | Ok [] -> true | _ -> false);
     let hash = String.make 32 'h' and id = String.make 16 'i' in
     let insert c = Db.immediate c (fun () ->
       Db.run c

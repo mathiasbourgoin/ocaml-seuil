@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require the read-only pre-login refusal to kill a compiling write mutant."""
+"""Compile removals of stateless issuance and challenge scoping; require tests to fail."""
 
 from __future__ import annotations
 
@@ -12,16 +12,20 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[2]
 TEST = "id_store/test/prelogin_refusal.exe"
-OLD = "    let preflight = admission c ~now in"
-NEW = """    let preflight =
-      match Connection.immediate c (fun () ->
-        let* _ = Connection.run c
-            "DELETE FROM prelogin_contexts WHERE expires_at <= ?1"
-            [Connection.Int now] |> Result.map_error (fun _ -> Unavailable) in
-        Ok (admission c ~now)) with
-      | Ok (Ok verdict) -> verdict
-      | Ok (Error denial) -> Error denial
-      | Error _ -> Error Unavailable in"""
+CASES = (
+    ("anonymous-context-write", "id_store/local_login.ml", 0,
+     "| Ok context -> Ok (context, csrf)",
+     """| Ok context ->
+               ignore (Connection.run t.connection
+                 "INSERT INTO consumed_prelogin_scopes (scope_hash,key_id,expires_mono_ns) VALUES (?1,?2,?3)"
+                 [Connection.Blob (String.make 32 'x');
+                  Connection.Blob (String.make 16 'y');
+                  Connection.Blob (String.make 8 'z')]);
+               Ok (context, csrf)"""),
+    ("unscoped-challenge-reader", "id_store/prelogin.ml", 1,
+     "if equal_digest (Adapters.digest_bytes digest) challenge_hash then Real.find digest",
+     "if equal_digest (Adapters.digest_bytes digest) challenge_hash || true then Real.find digest"),
+)
 
 
 def run(tree: Path, args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
@@ -38,9 +42,9 @@ def build(tree: Path) -> None:
         raise SystemExit(f"NOT_COMPILED:\n{result.stdout[-4000:]}")
 
 
-def witness(tree: Path, should_pass: bool, label: str) -> None:
+def witness(tree: Path, index: int, should_pass: bool, label: str) -> None:
     result = run(tree, [str(tree / "_build/default" / TEST),
-                        "test", "-v", "quota refusal", "0"], 30)
+                        "test", "-v", "browser boundary", str(index)], 30)
     if (result.returncode == 0) != should_pass:
         status = "SURVIVED" if not should_pass else "baseline failed"
         raise SystemExit(f"{status} {label}:\n{result.stdout[-4000:]}")
@@ -52,22 +56,25 @@ def witness(tree: Path, should_pass: bool, label: str) -> None:
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="seuil-prelogin-mutation-") as temp:
         tree = Path(temp) / "source"
-        shutil.copytree(
-            SOURCE, tree,
-            ignore=shutil.ignore_patterns(
-                ".git", "_build", "_opam", "node_modules", "__pycache__"
-            ),
-        )
+        shutil.copytree(SOURCE, tree, ignore=shutil.ignore_patterns(
+            ".git", "_build", "_opam", "node_modules", "__pycache__"))
+        originals = {path: (tree / path).read_text(encoding="utf-8")
+                     for _, path, _, _, _ in CASES}
         build(tree)
-        witness(tree, True, "baseline")
-        path = tree / "id_store/prelogin.ml"
-        original = path.read_text(encoding="utf-8")
-        if original.count(OLD) != 1:
-            raise SystemExit("expected exactly one refusal mutation site")
-        path.write_text(original.replace(OLD, NEW), encoding="utf-8")
-        build(tree)
-        witness(tree, False, "write-on-refusal")
-    print("prelogin mutation PASS: write-on-refusal compiled and was killed")
+        for _, _, index, _, _ in CASES:
+            witness(tree, index, True, "baseline")
+        for name, path, index, old, new in CASES:
+            original = originals[path]
+            if original.count(old) != 1:
+                raise SystemExit(f"{name}: expected exactly one mutation site")
+            (tree / path).write_text(original.replace(old, new), encoding="utf-8")
+            try:
+                build(tree)
+                witness(tree, index, False, name)
+            finally:
+                (tree / path).write_text(original, encoding="utf-8")
+            print(f"KILLED {name}")
+    print(f"stateless-prelogin mutation PASS: {len(CASES)} compiled and killed")
 
 
 if __name__ == "__main__":

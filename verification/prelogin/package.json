@@ -1,0 +1,8 @@
+{
+  "name": "seuil-prelogin-quint-check",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "@informalsystems/quint": "0.32.0"
+  }
+}

@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Finite boundary check, compiling removals, and committed trace provenance."""
+import copy
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+MODEL = HERE / 'authority_replay.qnt'
+Q = str(HERE / 'node_modules/.bin/quint') if (HERE / 'node_modules/.bin/quint').exists() else shutil.which('quint') or 'quint'
+NAMES = {'flood_signature': ('init', 'flood', 'flood', 'signature'),
+         'flood_signature_replay': ('init', 'flood', 'signature', 'replay')}
+FIELDS = {'floods', 'writes', 'accepted', 'lastWrite', 'authority', 'phase'}
+
+def command(*args, timeout=120):
+    p = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+    return p.returncode, p.stdout + p.stderr
+
+def require_ok(label, *args):
+    code, out = command(*args)
+    if code:
+        raise SystemExit(f'{label} failed:\n{out[-4000:]}')
+    return out
+
+def verify(path, invariants, good):
+    code, out = command(Q, 'verify', str(path), '--backend=tlc', '--tlc-config',
+                        str(HERE / 'tlc-runtime.json'), '--invariants', *invariants,
+                        '--max-steps', '5')
+    expected = '[ok] No violation found' if good else '[violation] Found an issue'
+    if (code == 0) != good or expected not in out:
+        raise SystemExit(f'{path.name}: unexpected model verdict:\n{out[-4000:]}')
+
+def canonical(t):
+    if t.get('#meta', {}).get('source') != 'verification/prelogin/authority_replay.qnt':
+        raise ValueError('wrong source model')
+    states = t.get('states')
+    if not isinstance(states, list) or len(states) != 4:
+        raise ValueError('wrong trace length')
+    rows = []
+    for i, state in enumerate(states):
+        if set(state) != {'#meta', 'mbt::actionTaken', 'mbt::nondetPicks', 's'} or state['#meta'] != {'index': i} or state['mbt::nondetPicks'] != {}:
+            raise ValueError('wrong state metadata')
+        fields = state['s']
+        if set(fields) != FIELDS or not isinstance(state['mbt::actionTaken'], str):
+            raise ValueError('wrong projection')
+        values = []
+        for name in sorted(FIELDS):
+            v = fields[name]
+            if name == 'lastWrite':
+                if type(v) is not bool: raise ValueError('wrong boolean')
+            else:
+                if not isinstance(v, dict) or set(v) != {'#bigint'} or not re.fullmatch(r'-?\d+', v['#bigint']):
+                    raise ValueError('wrong integer')
+                v = int(v['#bigint'])
+            values.append(v)
+        rows.append((state['mbt::actionTaken'], tuple(values)))
+    return tuple(rows)
+
+def main():
+    if require_ok('version', Q, '--version').strip() != '0.32.0':
+        raise SystemExit('Quint 0.32.0 required')
+    require_ok('typecheck', Q, 'typecheck', str(MODEL))
+    verify(MODEL, ['noAnonymousWrite', 'oneSignature', 'signatureWriteHasAuthority'], True)
+    for control in ['neverFloods', 'neverAccepts']:
+        verify(MODEL, [control], False)
+    source = MODEL.read_text()
+    with tempfile.TemporaryDirectory(prefix='seuil-prelogin-model-') as tmp:
+        tmp = Path(tmp)
+        mutants = [
+          ('anonymous-write', 'floods: s.floods + 1, lastWrite: false, authority: 0',
+           'floods: s.floods + 1, writes: s.writes + 1, lastWrite: true, authority: 0', 'noAnonymousWrite'),
+          ('replay-write', 'phase: 2, lastWrite: false, authority: 0',
+           'phase: 2, writes: s.writes + 1, lastWrite: true, authority: 0', 'noAnonymousWrite'),
+        ]
+        for name, old, new, invariant in mutants:
+            if source.count(old) != 1: raise SystemExit(f'{name}: nonunique mutation site')
+            path = tmp / f'{name}.qnt'
+            path.write_text(source.replace(old, new))
+            require_ok(f'{name} compiles', Q, 'typecheck', str(path))
+            verify(path, [invariant], False)
+            print(f'KILLED {name}')
+        require_ok('generate traces', Q, 'run', str(MODEL.relative_to(ROOT)),
+                   '--backend=typescript', '--seed', '41', '--mbt',
+                   '--max-steps', '3', '--max-samples', '200', '--n-traces', '200',
+                   '--out-itf', str(tmp / 'trace_{seq}.itf.json'))
+        files = list(tmp.glob('trace_*.itf.json'))
+        if len(files) != 200: raise SystemExit('trace count differs')
+        generated = {canonical(json.loads(p.read_text())) for p in files}
+        inventory = {p.stem.removesuffix('.itf') for p in (HERE / 'traces').glob('*.itf.json')}
+        if inventory != set(NAMES): raise SystemExit('committed trace inventory differs')
+        for name, actions in NAMES.items():
+            trace = json.loads((HERE / 'traces' / f'{name}.itf.json').read_text())
+            row = canonical(trace)
+            if row not in generated or tuple(s[0] for s in row) != actions:
+                raise SystemExit(f'{name}: trace not regenerated by pinned Quint')
+            damaged = copy.deepcopy(trace)
+            damaged['states'][-1]['s']['writes'] = {'#bigint': '99'}
+            if canonical(damaged) in generated: raise SystemExit('corrupted trace accepted')
+    print('prelogin model PASS: finite graph, 2 compiling killed mutations, 2 replay paths')
+
+if __name__ == '__main__': main()

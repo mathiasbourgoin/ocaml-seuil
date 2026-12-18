@@ -24,11 +24,13 @@ public internet service; its operator is responsible for ingress controls and
 deployment testing. The [security rules](docs/security-rules.md) state the
 library's guarantees and current limits.
 
-## Loopback service availability limit
+## Loopback browser issuance and availability
 
-Ordinary login starts and assertion begins issue sealed, short-lived tokens
-without a durable write. A completed assertion inserts a unique context
-digest in the same transaction as the credential counter and session; a
+Anonymous browser login, enrolment and onboarding page views, and assertion
+begins, issue sealed, short-lived tokens without a durable write. Schema
+version 19 removes the former durable anonymous-context table and shared quota.
+
+A completed assertion inserts a unique context digest in the same transaction as the credential counter and session; a
 second challenge for that context cannot complete. Pending tokens become
 invalid after a service restart and are not portable across independently
 started instances. Five assertion-verification failures for one registered credential in a
@@ -37,9 +39,8 @@ is in memory and resets on restart. A caller who knows a credential ID may
 delay that credential's login. These checks do not bound request-processing
 cost or ensure availability under anonymous traffic.
 
-Enrolment and onboarding page views now issue sealed contexts without SQLite
-writes. A valid grant or invitation is required before registration state is
-created. Registration consumes the browser context digest in the same
+A valid locally audited grant or invitation is required before registration
+state is created. Registration consumes the browser context digest in the same
 transaction as the grant or invitation. Onboarding permits at most three
 attempts per invitation; passkey addition permits 20 attempts per minute and
 256 retained attempts per authenticated session. These limits do not bound

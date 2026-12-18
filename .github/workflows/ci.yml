@@ -142,6 +142,18 @@ jobs:
         working-directory: verification/challenge
       - run: python3 check_api_traces.py
         working-directory: verification/challenge
+  prelogin-model:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y nodejs npm default-jre-headless python3
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: verification/prelogin
+      - run: python3 check_models.py
+        working-directory: verification/prelogin
   challenge-replay:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -168,6 +180,9 @@ jobs:
           SEUIL_GUARD_REPLAY=true opam exec -- dune build test/guard_description_replay.exe
           SEUIL_GUARD_TRACE_DIR=verification/guard/traces \
             opam exec -- ./_build/default/test/guard_description_replay.exe
+          SEUIL_PRELOGIN_REPLAY=true opam exec -- dune build id_store/test/prelogin_authority_replay.exe
+          SEUIL_PRELOGIN_TRACE_DIR=verification/prelogin/traces \
+            opam exec -- ./_build/default/id_store/test/prelogin_authority_replay.exe
   rocq-machines:
     runs-on: ubuntu-26.04
     timeout-minutes: 60

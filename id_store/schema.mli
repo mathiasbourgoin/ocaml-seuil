@@ -15,7 +15,8 @@
 
 val current_version : int
 (** The schema version this binary carries: the highest version its migrations
-    reach. Version18 binds browser enrolment contexts to a sealed scope digest.
+    reach. Version19 removes the legacy durable anonymous browser-context
+    table. Version18 binds browser enrolment contexts to a sealed scope digest.
     Version17 adds unique, digest-only consumed pre-login scopes, with
     public key ID and monotonic expiry metadata. Version16 adds dedicated
     consumer onboarding invitations and operations. Version15 adds dedicated

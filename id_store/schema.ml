@@ -487,9 +487,14 @@ let enrolment_scope_migration =
       ON runner_issuance_audit(browser_session_hash, observed_at)|};
   ])
 
+let stateless_browser_migration =
+  (19, [
+    {|DROP TABLE prelogin_contexts|};
+  ])
+
 let migrations = migrations @
   [onboarding_migration; consumer_onboarding_migration; consumed_scope_migration;
-   enrolment_scope_migration]
+   enrolment_scope_migration; stateless_browser_migration]
 
 let current_version =
   List.fold_left (fun highest (version, _) -> max highest version) 0 migrations
@@ -675,6 +680,8 @@ let layout =
               (name, "index", sql) :: objects
           | "CREATE" :: "INDEX" :: name :: _ ->
               (name, "index", sql) :: objects
+          | "DROP" :: "TABLE" :: name :: _ ->
+              List.filter (fun (object_name, _, _) -> object_name <> name) objects
           | "ALTER" :: "TABLE" :: name :: "ADD" :: "COLUMN" :: _ ->
               let prefix = "ALTER TABLE " ^ name ^ " ADD COLUMN " in
               let column =

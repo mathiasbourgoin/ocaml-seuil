@@ -483,7 +483,7 @@ let () =
       List.iter (fun table ->
         expect ("anonymous login wrote no " ^ table)
           (count_rows database table = 0))
-        [ "prelogin_contexts"; "webauthn_challenges";
+        [ "webauthn_challenges";
           "consumed_prelogin_scopes" ];
       check "/whoami" "HTTP/1.1 401";
       check "/onboarding" "HTTP/1.1 404";
@@ -518,7 +518,7 @@ let () =
   with_private_database (fun database ->
     with_server ~mode:[ "--enrolment" ] Sys.argv.(1) database (fun port ->
       let before = List.map (count_rows database)
-        [ "prelogin_contexts"; "enrolment_contexts";
+        [ "enrolment_contexts";
           "webauthn_challenges"; "consumed_prelogin_scopes" ] in
       let clock_before = clock_floor database in
       for _ = 1 to 40 do
@@ -542,7 +542,7 @@ let () =
              ~body:invalid_grant));
       expect "anonymous enrolment flood commits no rows"
         (before = List.map (count_rows database)
-          [ "prelogin_contexts"; "enrolment_contexts";
+          [ "enrolment_contexts";
             "webauthn_challenges"; "consumed_prelogin_scopes" ]);
       expect "unknown enrolment grant does not advance durable clock"
         (clock_before = clock_floor database);
@@ -615,7 +615,7 @@ let () =
            (request port ~method_:"POST" "/enrolment/begin")));
     with_server ~mode:[ "--onboarding" ] Sys.argv.(1) database (fun port ->
       let before = List.map (count_rows database)
-        [ "prelogin_contexts"; "onboarding_operations";
+        [ "onboarding_operations";
           "webauthn_challenges"; "consumed_prelogin_scopes" ] in
       let clock_before = clock_floor database in
       for _ = 1 to 40 do
@@ -646,7 +646,7 @@ let () =
             ~headers ~body:unknown_operation));
       expect "anonymous onboarding flood commits no rows"
         (before = List.map (count_rows database)
-          [ "prelogin_contexts"; "onboarding_operations";
+          [ "onboarding_operations";
             "webauthn_challenges"; "consumed_prelogin_scopes" ]);
       expect "unknown onboarding paths do not advance durable clock"
         (clock_before = clock_floor database);
