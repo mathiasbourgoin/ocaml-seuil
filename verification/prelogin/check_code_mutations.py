@@ -25,6 +25,12 @@ CASES = (
     ("unscoped-challenge-reader", "id_store/prelogin.ml", 1,
      "if equal_digest (Adapters.digest_bytes digest) challenge_hash then Real.find digest",
      "if equal_digest (Adapters.digest_bytes digest) challenge_hash || true then Real.find digest"),
+    ("unscoped-challenge-expiry", "id_store/prelogin.ml", 1,
+     "if equal_digest reference challenge_hash then Real.expiry reference",
+     "if true then Real.expiry reference"),
+    ("unscoped-challenge-consumer", "id_store/prelogin.ml", 1,
+     "if equal_digest reference challenge_hash then Real.consume_challenge reference",
+     "if true then Real.consume_challenge reference"),
 )
 
 

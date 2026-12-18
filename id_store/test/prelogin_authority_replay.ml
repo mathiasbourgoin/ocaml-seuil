@@ -126,13 +126,15 @@ end
 module False_flood = struct
   include Driver
   let step t transition =
+    let before = Driver.version t in
     let result = Driver.step t transition in
     if transition.Itf.Step.action_name = Some "flood" then (
       ignore (db "false anonymous write" (Db.run t.c
         "INSERT INTO webauthn_challenges (challenge_hash,rp_id,origin,require_uv,issued_at,expires_at) VALUES (?1,'id.example','https://id.example',1,10,70)"
         [Db.Blob (String.make 32 'f')]));
-      t.last_write <- true;
-      t.writes <- t.writes + 1);
+      let changed = before <> Driver.version t in
+      if changed && not t.last_write then t.writes <- t.writes + 1;
+      t.last_write <- changed);
     result
 end
 let projection = Projection.[("s", fields [
