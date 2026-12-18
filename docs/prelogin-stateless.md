@@ -1,9 +1,10 @@
 # Stateless browser pre-login: design and migration contract
 
-Status: design record. Ordinary login now uses sealed contexts and challenges;
-enrolment, onboarding, passkey addition and runner issuance are still being
-migrated. Line references in the inventory describe the code at the start of
-this work. Remaining rows require executable checks before quota removal.
+Status: design record. Browser login, enrolment and onboarding now issue
+sealed contexts. Passkey addition and browser runner issuance check their
+authenticated session before any committed write. Line references in the
+inventory describe the code at the start of this work. The legacy pre-login
+table and quota remain in the schema pending the final migration.
 
 ## Boundary and authority
 
@@ -37,7 +38,7 @@ survive that request's transaction. The new property must be checked at the
 database boundary, including the clock marker, not just against application
 rows.
 
-| Request or entry point | Durable write and location | Current authority and disposition |
+| Request or entry point | Baseline durable write and location | Baseline authority and planned disposition |
 | --- | --- | --- |
 | `GET /login`, `GET /enrolment`; `Local_login.create_browser_context` | An admitted `Prelogin.create` deletes expired contexts and inserts a new one (`id_store/prelogin.ml:53-74`; `id_store/browser_routes.ml:1048,1081`; `id_store/local_login.ml:156`). Saturated quotas now refuse by read-only checks; a racing refusal can acquire the writer lock but rolls back without cleanup. | Anonymous. Seal the context; issuance must eventually avoid a writer too. |
 | `GET /onboarding` | `Recovery_clock.preflight_with` commits a clock update, then `Prelogin.create` deletes and inserts (`id_store/browser_routes.ml:566,571`). | Anonymous. Do not advance the durable clock or create a row for a page view. |
@@ -47,7 +48,7 @@ rows.
 | `POST /onboarding/begin` | The first probe commits a clock update after a live invitation lookup; the second transaction prunes rows, inserts a challenge and operation, and binds the browser row (`id_store/onboarding_core.ml:338-447`). | A rejected invitation rolls back the probe. A validated invitation permits bounded writes. After sealing the browser context, replace `bind_once` with a binding to the verified context digest in the authorized operation row. |
 | `POST /onboarding/finish` and `/cancel` | Ceremony, operation and invitation updates, plus clock observation (`id_store/onboarding_core.ml:576-658`). | A matching operation and binding derive from a validated invitation; a registration response must pass WebAuthn verification before credential creation. Failed or unknown requests must roll back. Remove dependence on a durable pre-login row. |
 | `POST /enrolment/begin`, `/finish`; `Local_enrolment.begin_`, `finish` | `Recovery_clock.preflight` commits **before** checking the grant (`id_store/enrolment_transaction.ml:154-160,313-319`). A valid grant then permits challenge/context and redemption writes (`:123-151,257-309`); the browser wrapper binds and consumes the pre-login row (`id_store/browser_routes.ml:451,518`). The browser's finish currently consumes that row in a separate transaction after registration. | Invalid grants currently leave a durable clock update. Move the preflight into the transaction after grant validation, or use a read-only preflight and commit the high-water mark with an authorized operation. Bind the verified sealed browser context digest to the grant operation; consume it atomically with registration rather than in a later browser transaction. |
-| `POST /session/context`, `/passkeys/add/*` | `Local_passkey_add.with_owned` observes the clock; session authentication touches `sessions.last_seen_at`; successful begin prunes operations and inserts a challenge and operation (`id_store/local_passkey_add.ml:138-190,195-305`). | Invalid sessions roll back. A live session, CSRF and Origin authorize the writes. Preserve the session and per-subject bounds. A missing operation on status may commit a clock update, but only after session authentication. |
+| `POST /session/context`, `/passkeys/add/*` | `Local_passkey_add.with_owned` observes the clock; session authentication touches `sessions.last_seen_at`; successful begin prunes operations and inserts a challenge and operation (`id_store/local_passkey_add.ml:138-190,195-305`). | Invalid sessions roll back. A live session, CSRF and Origin authorize the writes. Scope the attempt bounds to that session. A missing operation on status may commit a clock update, but only after session authentication. |
 | `GET /whoami`, `POST /session/logout` | A live session is touched or revoked (`id_store/session.ml:48-86`; `id_store/browser_routes.ml:913-929,1176-1183`). Logout also observes the recovery clock inside its transaction (`id_store/local_session_logout.ml:47-79`). | Invalid sessions cause no durable write because the transaction rolls back or no update is attempted. A live session is the authority for these writes; preserve that check. |
 | `POST /runner/issue` | `Runner_issuance.issue_with_deadline` commits a recovery-clock preflight before checking the browser session (`id_store/runner_issuance.ml:81-130`; `id_store/browser_routes.ml:929-955`). | An invalid session can currently leave a clock update. For the browser form, perform a read-only preflight and validate session, CSRF and Origin before the first committed clock observation. Keep the existing runner registry and binding checks. |
 | `POST /assertion/finish`; `Local_login.finish_*` | After WebAuthn verification, the credential counter, session, CSRF binding and pre-login consumption commit together (`id_store/local_login.ml:195-300`). | A valid signature authorizes these writes. Replace context consumption with a unique digest insert in the same transaction. The context-free API needs a challenge-scoped digest. |
@@ -59,6 +60,19 @@ storage adapter. The private bootstrap and replacement sockets, non-browser
 runner issuance and administrative grant issuance require separate audit of
 their own authority boundaries; their writes must not be used as evidence for
 this browser property.
+
+## Current disposition of the browser request inventory
+
+| Request group | Authority for any committed write | Executable check |
+| --- | --- | --- |
+| Login, enrolment and onboarding page views; browser assertion begin; context-free assertion begin | None: issuance is sealed and read only | `test/id_http_loopback.ml`, `id_store/test/sealed_login.ml` |
+| Unknown onboarding status, invalid enrolment grant and invalid browser runner session | None: clock preflight is read only and rejected transactions roll back | HTTP refusal and clock checks; runner branch source routing contract in `check_authority_mutations.py` |
+| Onboarding begin, finish and cancel | Valid invitation, or a live operation bound to one; three operations per invitation | HTTP registration, other-browser refusal, replay and attempt-bound checks |
+| Enrolment begin and finish | Live locally audited grant; one active context per grant; exact browser scope consumed with redemption | HTTP grant, other-browser refusal, replay and expired-scope checks |
+| Passkey add and session context | Authenticated session and synchronizer; 20 recent and 256 retained attempts per session | HTTP invalid-session, cancel, saturation and second-session checks |
+| Session lookup and logout | Authenticated session | Existing session checks and refused transaction rollback |
+| Browser runner issuance | Authenticated session plus fixed runner binding | Read-only preflight source routing contract; full runner profile integration is a separate deployment test |
+| Login finish | Registered credential signature | `id_store/test/sealed_login.ml` |
 
 ## Exact sealed representation
 
@@ -186,9 +200,9 @@ completed authenticated logins, never by anonymous starts.
 - Context and challenge tokens from before a process restart refuse. A
   request served by a different process also refuses unless routing affinity
   is provided.
-- `Rate_limited` and `Capacity_exhausted` cease to describe anonymous context
-  issuance. The shared `max_rate` and `max_live` limits can be removed only
-  after the no-write property is checked end to end.
+- `Rate_limited` and `Capacity_exhausted` no longer describe anonymous browser
+  context issuance. The legacy quota code and table remain until the final
+  migration; no browser route calls their context constructor.
 - Failed assertions cannot increment a durable per-credential counter without
   violating the no-write property. The login path uses an in-memory counter
   only after a registered credential lookup, with a 60-second window and five
@@ -197,8 +211,9 @@ completed authenticated logins, never by anonymous starts.
   pruned during later failures and all counters reset on restart. A separate
   ingress admission policy remains necessary. A caller
   that knows a credential ID may still delay that credential's login; the
-  limit cannot be described as an availability guarantee. Invitation and
-  session operations retain their existing durable per-authority bounds.
+  limit cannot be described as an availability guarantee. Onboarding now
+  permits three attempts per invitation. Passkey addition retains 20 recent
+  and 256 retained attempts, counted per authenticated session.
 - Unknown, expired, malformed, forged and consumed contexts return the same
   externally visible refusal. The MAC check is never skipped for an otherwise
   well-formed token. The code and tests must not promise equal total request

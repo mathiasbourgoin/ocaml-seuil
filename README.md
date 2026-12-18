@@ -25,8 +25,9 @@ The local service is a loopback profile. Deployment, TLS termination, key
 custody, backups and consumer authorization policy belong to its operator.
 Ordinary login starts and assertion begins now issue sealed tokens without a
 database write; a verified completion consumes a unique digest with the
-counter and session transaction. Enrolment and onboarding still use a shared
-pre-login quota of 20 creations per minute and 256 live contexts. An ingress
+counter and session transaction. Enrolment and onboarding page views now use
+sealed contexts; registration writes require a valid grant or invitation.
+Passkey addition is bounded per authenticated session. An ingress
 admission policy remains necessary, and exposure beyond the isolated loopback
 profile is unsupported. See the
 [security policy](SECURITY.md) and

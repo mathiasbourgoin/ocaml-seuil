@@ -56,12 +56,12 @@ val issue_consumer :
     issue its one-use consumer invitation. *)
 
 val begin_ :
-  deadline:Mtime.t -> t -> browser:string -> csrf:string ->
+  deadline:Mtime.t -> t -> browser:Sealed_prelogin.context -> csrf:string ->
   invitation:string -> (begin_result, error) result
-(** Begin a profile-bound ceremony under a live prelogin pair. *)
+(** Begin a profile-bound ceremony under a verified sealed browser context. *)
 
 val finish :
-  deadline:Mtime.t -> t -> browser:string -> csrf:string ->
+  deadline:Mtime.t -> t -> browser:Sealed_prelogin.context -> csrf:string ->
   operation:string -> binding:string ->
   response:Seuil.registration_response -> (unit, error) result
 (** Atomically verify and register the first credential with consumption and,
@@ -73,12 +73,12 @@ val provenance :
 (** Read the consumer profile's durable registration fact. *)
 
 val cancel :
-  deadline:Mtime.t -> t -> browser:string -> csrf:string ->
+  deadline:Mtime.t -> t -> browser:Sealed_prelogin.context -> csrf:string ->
   operation:string -> binding:string -> (unit, error) result
 (** Cancel only the exact pending operation. *)
 
 val status :
-  deadline:Mtime.t -> t -> browser:string -> csrf:string ->
+  deadline:Mtime.t -> t -> browser:Sealed_prelogin.context -> csrf:string ->
   operation:string -> binding:string -> (status, error) result
 (** Query the short-lived exact-browser receipt. *)
 

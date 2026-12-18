@@ -38,7 +38,8 @@
  (package seuil-id)
  (name id_http_loopback)
  (modules id_http_loopback)
- (libraries seuil_id_store unix yojson)
+ (libraries seuil seuil_id_store unix yojson base64 digestif mirage-crypto-ec
+            mirage-crypto-rng mirage-crypto-rng.unix mtime.clock.os)
  (action (run %{test} %{exe:../id_http/seuil_id_loopback.exe})))
 
 (test

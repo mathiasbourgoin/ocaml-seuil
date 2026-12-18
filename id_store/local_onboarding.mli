@@ -47,19 +47,18 @@ val issue : deadline:Mtime.t -> t -> subject:string -> (string, error) result
 val begin_ :
   deadline:Mtime.t ->
   t ->
-  browser:string ->
+  browser:Sealed_prelogin.context ->
   csrf:string ->
   invitation:string ->
   (begin_result, error) result
-(** Requires own live prelogin pair, previously checked Origin/framing by the
-    transport. Binds one60s challenge to fixed subject/RP/origin and120s
-    custody. Rate20/minute and capacity64 invitations/256 retained operations
-    are durable. *)
+(** Requires a verified sealed browser context and a valid invitation. Binds
+    one 60-second challenge to the fixed subject/RP/origin and 120-second
+    custody. At most three operations are retained per invitation. *)
 
 val finish :
   deadline:Mtime.t ->
   t ->
-  browser:string ->
+  browser:Sealed_prelogin.context ->
   csrf:string ->
   operation:string ->
   binding:string ->
@@ -72,7 +71,7 @@ val finish :
 val cancel :
   deadline:Mtime.t ->
   t ->
-  browser:string ->
+  browser:Sealed_prelogin.context ->
   csrf:string ->
   operation:string ->
   binding:string ->
@@ -83,7 +82,7 @@ val cancel :
 val status :
   deadline:Mtime.t ->
   t ->
-  browser:string ->
+  browser:Sealed_prelogin.context ->
   csrf:string ->
   operation:string ->
   binding:string ->

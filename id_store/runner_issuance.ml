@@ -94,7 +94,9 @@ let issue_with_deadline ?deadline ?browser ?expected t ~client ~registration_id 
   let _ = baseline in
   let outcome = with_connection ?deadline t.verification (fun c ->
     let* () = gate () in
-    let* () = preflight c in
+    let* () = match browser with
+      | None -> preflight c
+      | Some _ -> Runner_activation_ledger.read_preflight c in
     let* () = gate () in
     let transact operation = match deadline with
       | None -> transaction c operation

@@ -37,11 +37,14 @@ is in memory and resets on restart. A caller who knows a credential ID may
 delay that credential's login. These checks do not bound request-processing
 cost or ensure availability under anonymous traffic.
 
-Enrolment and onboarding still use a shared durable pre-login store with a
-20-creations-per-minute and 256-live-context ceiling across anonymous callers.
-That ceiling is not a per-client limit. Quota refusals use read-only queries;
-an admitted request rechecks under the writer lock. Apply an ingress admission
-policy before forwarding requests, and isolate the loopback service from
-untrusted local clients that can bypass such an ingress. Exposure beyond the
-isolated loopback profile is unsupported. See the
+Enrolment and onboarding page views now issue sealed contexts without SQLite
+writes. A valid grant or invitation is required before registration state is
+created. Registration consumes the browser context digest in the same
+transaction as the grant or invitation. Onboarding permits at most three
+attempts per invitation; passkey addition permits 20 attempts per minute and
+256 retained attempts per authenticated session. These limits do not bound
+anonymous request-processing cost. Apply an ingress admission policy before
+forwarding requests, and isolate the loopback service from untrusted local
+clients that can bypass such an ingress. Exposure beyond the isolated
+loopback profile is unsupported. See the
 [loopback service guide](id_http/README.md) for the deployment boundary.

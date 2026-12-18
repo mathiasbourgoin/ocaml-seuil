@@ -233,6 +233,116 @@ let count_rows database table =
     | Ok [ [ Some value ] ] -> int_of_string value
     | _ -> fail ("count " ^ table))
 
+let clock_floor database =
+  let c = match Connection.open_ database with
+    | Ok value -> value | Error _ -> fail "open clock connection" in
+  Fun.protect ~finally:(fun () -> ignore (Connection.close c)) (fun () ->
+    match Connection.select c
+      "SELECT high_water_us FROM recovery_clock WHERE id=1" [] with
+    | Ok [] -> None
+    | Ok [ [ Some value ] ] -> Some value
+    | _ -> fail "read clock floor")
+
+let b64 value = Base64.encode_string ~pad:false
+    ~alphabet:Base64.uri_safe_alphabet value
+
+let cbor_head major n =
+  if n < 24 then String.make 1 (Char.chr ((major lsl 5) lor n))
+  else if n < 256 then
+    String.init 2 (function 0 -> Char.chr ((major lsl 5) lor 24)
+      | _ -> Char.chr n)
+  else fail "CBOR fixture length"
+
+let cbor_int n = if n >= 0 then cbor_head 0 n else cbor_head 1 (-1 - n)
+let cbor_bytes value = cbor_head 2 (String.length value) ^ value
+let cbor_text value = cbor_head 3 (String.length value) ^ value
+let cbor_map entries = cbor_head 5 (List.length entries) ^
+    String.concat "" (List.map (fun (key, value) -> key ^ value) entries)
+
+let registration_response ?(credential_id = "credential-id-0001") ~challenge () =
+  let rng = Mirage_crypto_rng.create (module Mirage_crypto_rng_unix.Getentropy) in
+  let _, public = Mirage_crypto_ec.P256.Dsa.generate ~g:rng () in
+  let point = Mirage_crypto_ec.P256.Dsa.pub_to_octets public in
+  let cose = cbor_map
+      [cbor_int 1, cbor_int 2; cbor_int 3, cbor_int (-7);
+       cbor_int (-1), cbor_int 1;
+       cbor_int (-2), cbor_bytes (String.sub point 1 32);
+       cbor_int (-3), cbor_bytes (String.sub point 33 32)] in
+  let rp_hash = Digestif.SHA256.(to_raw_string (digest_string "id.proof.example")) in
+  let auth_data = rp_hash ^ "\x45\000\000\000\000" ^ String.make 16 '\000' ^
+      "\000\018" ^ credential_id ^ cose in
+  let client_data_json =
+    {|{"type":"webauthn.create","challenge":"|} ^ challenge ^
+    {|","origin":"https://id.proof.example"}|} in
+  let attestation_object = cbor_map
+      [cbor_text "fmt", cbor_text "none";
+       cbor_text "attStmt", cbor_map [];
+       cbor_text "authData", cbor_bytes auth_data] in
+  b64 client_data_json, b64 attestation_object
+
+let synthetic_context () =
+  let counter = ref 0 in
+  let fresh length =
+    incr counter;
+    Ok (String.init length (fun index ->
+      Char.chr ((!counter + index) land 255))) in
+  let keyring = match Seuil_id_store.Sealed_prelogin.create_keyring ~fresh with
+    | Ok value -> value | Error _ -> fail "create synthetic context key" in
+  let rp = Seuil.{ rp_id = "id.proof.example";
+    origin = "https://id.proof.example"; require_user_verification = true } in
+  let csrf = String.make 32 'q' in
+  let context = match Seuil_id_store.Sealed_prelogin.seal_context keyring
+      ~now_ns:100_000_000_000L ~fresh ~relying_party:rp ~csrf with
+    | Ok value -> value | Error _ -> fail "seal synthetic context" in
+  let opened = match Seuil_id_store.Sealed_prelogin.open_context keyring
+      ~now_ns:100_000_000_000L ~relying_party:rp ~csrf context with
+    | Ok value -> value | Error _ -> fail "open synthetic context" in
+  opened, csrf
+
+let json_field body name =
+  try Yojson.Safe.Util.(to_string (member name (Yojson.Safe.from_string body)))
+  with _ -> fail ("missing JSON field " ^ name)
+
+let deadline_after seconds =
+  match Mtime.add_span (Mtime_clock.now ())
+    (Mtime.Span.of_uint64_ns (Int64.mul (Int64.of_int seconds) 1_000_000_000L)) with
+  | Some value -> value
+  | None -> fail "deadline overflow"
+
+let seed_grant database ~grant ~subject =
+  let c = match Connection.open_ database with
+    | Ok value -> value | Error _ -> fail "open grant seed connection" in
+  Fun.protect ~finally:(fun () -> ignore (Connection.close c)) (fun () ->
+    let digest = Seuil_id_store.Adapters.digest_bytes (Seuil.hash_token grant) in
+    let issued = int_of_float (Unix.gettimeofday ()) in
+    let expires = issued + Seuil_id_store.Local_recovery.ttl_seconds in
+    let run sql values = match Connection.run c sql values with
+      | Ok 1 -> () | _ -> fail "seed grant row" in
+    run "INSERT INTO enrolment_grants \
+      (grant_hash,subject,method,expires_at) VALUES (?1,?2,'passkey',?3)"
+      [Connection.Blob digest; Connection.Text subject;
+       Connection.Text (string_of_int expires)];
+    run "INSERT INTO recovery_audit \
+      (grant_hash,actor,subject,method,issued_at,expires_at) \
+      VALUES (?1,'host-operator',?2,'passkey',?3,?4)"
+      [Connection.Blob digest; Connection.Text subject;
+       Connection.Int issued; Connection.Int expires])
+
+let seed_browser_session database ~session ~csrf ~subject =
+  let c = match Connection.open_ database with
+    | Ok value -> value | Error _ -> fail "open session seed connection" in
+  Fun.protect ~finally:(fun () -> ignore (Connection.close c)) (fun () ->
+    let digest value = Seuil_id_store.Adapters.digest_bytes (Seuil.hash_token value) in
+    let now = int_of_float (Unix.gettimeofday ()) in
+    match Connection.run c
+      "INSERT INTO sessions \
+       (session_hash,subject,created_at,last_seen_at,absolute_expiry,csrf_hash) \
+       VALUES (?1,?2,?3,?3,?4,?5)"
+      [Connection.Blob (digest session); Connection.Text subject;
+       Connection.Int now; Connection.Int (now + 43_200);
+       Connection.Blob (digest csrf)] with
+    | Ok 1 -> () | _ -> fail "seed browser session")
+
 let with_server ?(mode = []) executable database f =
   let port = unused_port () in
   let journal = Filename.temp_file "seuil-id-journal-" ".log" in
@@ -407,6 +517,93 @@ let () =
   if private_profile_tests then
   with_private_database (fun database ->
     with_server ~mode:[ "--enrolment" ] Sys.argv.(1) database (fun port ->
+      let before = List.map (count_rows database)
+        [ "prelogin_contexts"; "enrolment_contexts";
+          "webauthn_challenges"; "consumed_prelogin_scopes" ] in
+      let clock_before = clock_floor database in
+      for _ = 1 to 40 do
+        expect "anonymous enrolment page remains available"
+          (String.starts_with ~prefix:"HTTP/1.1 200"
+             (request port "/enrolment"))
+      done;
+      let page = request port "/enrolment" in
+      let context = between (response_header "Set-Cookie" page)
+          ~prefix:"__Host-id_enrolment=" ~suffix:';' in
+      let csrf = between (response_body page)
+          ~prefix:"name=csrf value=\"" ~suffix:'"' in
+      let invalid_grant = Yojson.Safe.to_string (`Assoc
+        [ "csrf", `String csrf; "grant", `String (String.make 64 '0') ]) in
+      expect "unknown enrolment grant refused"
+        (String.starts_with ~prefix:"HTTP/1.1 403"
+          (request port ~method_:"POST" "/enrolment/begin"
+             ~headers:["Origin", "https://id.proof.example";
+                       "Content-Type", "application/json";
+                       "Cookie", "__Host-id_enrolment=" ^ context]
+             ~body:invalid_grant));
+      expect "anonymous enrolment flood commits no rows"
+        (before = List.map (count_rows database)
+          [ "prelogin_contexts"; "enrolment_contexts";
+            "webauthn_challenges"; "consumed_prelogin_scopes" ]);
+      expect "unknown enrolment grant does not advance durable clock"
+        (clock_before = clock_floor database);
+      let grant = String.make 64 'a' in
+      seed_grant database ~grant ~subject:"enrolment-subject";
+      let browser () =
+        let page = request port "/enrolment" in
+        let context = between (response_header "Set-Cookie" page)
+            ~prefix:"__Host-id_enrolment=" ~suffix:';' in
+        let csrf = between (response_body page)
+            ~prefix:"name=csrf value=\"" ~suffix:'"' in
+        let headers = ["Origin", "https://id.proof.example";
+          "Content-Type", "application/json";
+          "Cookie", "__Host-id_enrolment=" ^ context] in
+        csrf, headers in
+      let post path csrf headers fields = request port ~method_:"POST"
+          path ~headers ~body:(Yojson.Safe.to_string (`Assoc
+            (("csrf", `String csrf) ::
+             List.map (fun (key, value) -> key, `String value) fields))) in
+      let csrf, headers = browser () in
+      let begun = post "/enrolment/begin" csrf headers ["grant", grant] in
+      expect "valid grant begins scoped enrolment"
+        (String.starts_with ~prefix:"HTTP/1.1 200" begun);
+      let begun = response_body begun in
+      let context = json_field begun "context" in
+      let challenge = json_field begun "challenge" in
+      let client_data_json, attestation_object =
+        registration_response ~challenge () in
+      let finish csrf headers = post "/enrolment/finish" csrf headers
+          ["grant", grant; "context", context;
+           "clientDataJSON", client_data_json;
+           "attestationObject", attestation_object] in
+      let other_csrf, other_headers = browser () in
+      expect "another sealed browser cannot finish this enrolment"
+        (String.starts_with ~prefix:"HTTP/1.1 403"
+          (finish other_csrf other_headers));
+      let consumed_before = count_rows database "consumed_prelogin_scopes" in
+      expect "bound browser completes grant redemption"
+        (String.starts_with ~prefix:"HTTP/1.1 200" (finish csrf headers));
+      expect "enrolment consumes exactly one browser scope"
+        (count_rows database "consumed_prelogin_scopes" = consumed_before + 1);
+      expect "enrolment replay refuses"
+        (String.starts_with ~prefix:"HTTP/1.1 403" (finish csrf headers));
+      let expired_grant = String.make 64 'b' in
+      seed_grant database ~grant:expired_grant ~subject:"enrolment-expired";
+      let location = match Seuil_id_store.Local_db.validate_existing ~path:database with
+        | Ok value -> value | Error _ -> fail "validate enrolment location" in
+      let coordinator = match Seuil_id_store.Local_enrolment.configure location
+          ~rp_id:"id.proof.example" ~origin:"https://id.proof.example" with
+        | Ok value -> value | Error _ -> fail "configure enrolment coordinator" in
+      let expired_scope, _ = synthetic_context () in
+      let contexts_before = count_rows database "enrolment_contexts" in
+      let clock_before = clock_floor database in
+      expect "expired scope refuses under the enrolment writer lock"
+        (Seuil_id_store.Local_enrolment.begin_browser coordinator
+           ~grant_secret:expired_grant ~browser:expired_scope
+           ~mono_ns:(fun () -> 401_000_000_000L)
+         = Error Seuil_id_store.Local_enrolment.Refused);
+      expect "expired scope leaves grant and clock untouched"
+        (count_rows database "enrolment_contexts" = contexts_before
+         && clock_floor database = clock_before);
       expect "enrolment page enabled"
         (String.starts_with ~prefix:"HTTP/1.1 200" (request port "/enrolment"));
       expect "enrolment script enabled"
@@ -417,6 +614,139 @@ let () =
         (String.starts_with ~prefix:"HTTP/1.1 403"
            (request port ~method_:"POST" "/enrolment/begin")));
     with_server ~mode:[ "--onboarding" ] Sys.argv.(1) database (fun port ->
+      let before = List.map (count_rows database)
+        [ "prelogin_contexts"; "onboarding_operations";
+          "webauthn_challenges"; "consumed_prelogin_scopes" ] in
+      let clock_before = clock_floor database in
+      for _ = 1 to 40 do
+        expect "anonymous onboarding page remains available"
+          (String.starts_with ~prefix:"HTTP/1.1 200"
+             (request port "/onboarding"))
+      done;
+      let page = request port "/onboarding" in
+      let context = between (response_header "Set-Cookie" page)
+          ~prefix:"__Host-id_onboarding=" ~suffix:';' in
+      let csrf = between (response_body page)
+          ~prefix:"name=csrf value=\"" ~suffix:'"' in
+      let headers = ["Origin", "https://id.proof.example";
+        "Content-Type", "application/json"; "X-ID-Onboarding", "1";
+        "Cookie", "__Host-id_onboarding=" ^ context] in
+      let invalid_invitation = Yojson.Safe.to_string (`Assoc
+        ["csrf", `String csrf; "invitation", `String (String.make 64 '0')]) in
+      expect "unknown invitation refused"
+        (String.starts_with ~prefix:"HTTP/1.1 403"
+          (request port ~method_:"POST" "/onboarding/begin"
+            ~headers ~body:invalid_invitation));
+      let unknown_operation = Yojson.Safe.to_string (`Assoc
+        ["csrf", `String csrf; "operation", `String (String.make 32 'o');
+         "binding", `String (String.make 32 'b')]) in
+      expect "unknown onboarding status is read only"
+        (String.starts_with ~prefix:"HTTP/1.1 200"
+          (request port ~method_:"POST" "/onboarding/status"
+            ~headers ~body:unknown_operation));
+      expect "anonymous onboarding flood commits no rows"
+        (before = List.map (count_rows database)
+          [ "prelogin_contexts"; "onboarding_operations";
+            "webauthn_challenges"; "consumed_prelogin_scopes" ]);
+      expect "unknown onboarding paths do not advance durable clock"
+        (clock_before = clock_floor database);
+      let location = match Seuil_id_store.Local_db.validate_existing ~path:database with
+        | Ok value -> value | Error _ -> fail "validate onboarding location" in
+      let coordinator = match Seuil_id_store.Local_onboarding.configure location
+          ~rp_id:"id.proof.example" ~origin:"https://id.proof.example"
+          ~now:Unix.gettimeofday ~mono_clock:Mtime_clock.now with
+        | Ok value -> value | Error _ -> fail "configure invitation issuer" in
+      let issue subject = match Seuil_id_store.Local_onboarding.issue
+          ~deadline:(deadline_after 10) coordinator ~subject with
+        | Ok value -> value | Error _ -> fail "issue invitation" in
+      let browser () =
+        let page = request port "/onboarding" in
+        expect "browser context issued"
+          (String.starts_with ~prefix:"HTTP/1.1 200" page);
+        let context = between (response_header "Set-Cookie" page)
+            ~prefix:"__Host-id_onboarding=" ~suffix:';' in
+        let csrf = between (response_body page)
+            ~prefix:"name=csrf value=\"" ~suffix:'"' in
+        let headers = ["Origin", "https://id.proof.example";
+          "Content-Type", "application/json"; "X-ID-Onboarding", "1";
+          "Cookie", "__Host-id_onboarding=" ^ context] in
+        csrf, headers in
+      let post path csrf headers fields =
+        request port ~method_:"POST" path ~headers
+          ~body:(Yojson.Safe.to_string (`Assoc
+            (("csrf", `String csrf) ::
+             List.map (fun (key, value) -> key, `String value) fields))) in
+      let invitation = issue "onboarding-subject-one" in
+      let csrf, headers = browser () in
+      let begun = post "/onboarding/begin" csrf headers
+          ["invitation", invitation] in
+      expect "valid invitation begins registration"
+        (String.starts_with ~prefix:"HTTP/1.1 200" begun);
+      let begun = response_body begun in
+      let operation = json_field begun "operation"
+      and binding = json_field begun "binding"
+      and challenge = json_field begun "challenge" in
+      let client_data_json, attestation_object =
+        registration_response ~credential_id:"credential-id-0002" ~challenge () in
+      let finish () = post "/onboarding/finish" csrf headers
+          ["operation", operation; "binding", binding;
+           "clientDataJSON", client_data_json;
+           "attestationObject", attestation_object] in
+      let other_csrf, other_headers = browser () in
+      expect "another sealed browser cannot finish this invitation"
+        (String.starts_with ~prefix:"HTTP/1.1 403"
+          (post "/onboarding/finish" other_csrf other_headers
+            ["operation", operation; "binding", binding;
+             "clientDataJSON", client_data_json;
+             "attestationObject", attestation_object]));
+      let consumed_before = count_rows database "consumed_prelogin_scopes" in
+      let completed = finish () in
+      expect ("verified invitation registration completes: " ^ completed)
+        (String.starts_with ~prefix:"HTTP/1.1 200" completed);
+      expect "registration consumes exactly one browser scope"
+        (count_rows database "consumed_prelogin_scopes" = consumed_before + 1);
+      expect "replayed registration refuses"
+        (String.starts_with ~prefix:"HTTP/1.1 403" (finish ()));
+      let bounded_invitation = issue "onboarding-subject-two" in
+      for _ = 1 to 3 do
+        let csrf, headers = browser () in
+        let begun = post "/onboarding/begin" csrf headers
+            ["invitation", bounded_invitation] in
+        expect "invitation permits bounded attempt"
+          (String.starts_with ~prefix:"HTTP/1.1 200" begun);
+        let begun = response_body begun in
+        expect "pending invitation attempt cancels"
+          (String.starts_with ~prefix:"HTTP/1.1 200"
+            (post "/onboarding/cancel" csrf headers
+              ["operation", json_field begun "operation";
+               "binding", json_field begun "binding"]))
+      done;
+      let csrf, headers = browser () in
+      expect "fourth attempt on one invitation is rate limited"
+        (String.starts_with ~prefix:"HTTP/1.1 429"
+          (post "/onboarding/begin" csrf headers
+            ["invitation", bounded_invitation]));
+      let scope, synthetic_csrf = synthetic_context () in
+      let simulated_mono = ref (Mtime.of_uint64_ns 100_000_000_000L) in
+      let simulated = match Seuil_id_store.Local_onboarding.configure location
+          ~rp_id:"id.proof.example" ~origin:"https://id.proof.example"
+          ~now:Unix.gettimeofday ~mono_clock:(fun () -> !simulated_mono) with
+        | Ok value -> value | Error _ -> fail "configure synthetic coordinator" in
+      let invitation = match Seuil_id_store.Local_onboarding.issue
+          ~deadline:(Mtime.of_uint64_ns 110_000_000_000L) simulated
+          ~subject:"onboarding-subject-expiry" with
+        | Ok value -> value | Error _ -> fail "issue synthetic invitation" in
+      let operations_before = count_rows database "onboarding_operations" in
+      let clock_before = clock_floor database in
+      simulated_mono := Mtime.of_uint64_ns 401_000_000_000L;
+      expect "context expired during custody wait refuses under writer lock"
+        (Seuil_id_store.Local_onboarding.begin_
+           ~deadline:(Mtime.of_uint64_ns 410_000_000_000L) simulated
+           ~browser:scope ~csrf:synthetic_csrf ~invitation
+         = Error Seuil_id_store.Local_onboarding.Refused);
+      expect "expired scope cannot commit an onboarding operation"
+        (count_rows database "onboarding_operations" = operations_before
+         && clock_floor database = clock_before);
       expect "onboarding page enabled"
         (String.starts_with ~prefix:"HTTP/1.1 200" (request port "/onboarding"));
       expect "onboarding script enabled"
@@ -426,6 +756,7 @@ let () =
       expect "onboarding POST without origin refused"
         (String.starts_with ~prefix:"HTTP/1.1 403"
            (request port ~method_:"POST" "/onboarding/begin")));
+    seed_replacement database;
     with_server ~mode:[ "--passkey-add"; "owner" ] Sys.argv.(1) database (fun port ->
       expect "passkey-add route enabled but gated"
         (String.starts_with ~prefix:"HTTP/1.1 403"
@@ -434,11 +765,48 @@ let () =
         (String.starts_with ~prefix:"HTTP/1.1 403"
            (request port ~method_:"POST" "/session/context"));
       expect "onboarding not enabled by passkey-add"
-        (String.starts_with ~prefix:"HTTP/1.1 404" (request port "/onboarding")));
+        (String.starts_with ~prefix:"HTTP/1.1 404" (request port "/onboarding"));
+      let first_session = String.make 64 's' and first_csrf = String.make 64 'c' in
+      let second_session = String.make 64 't' and second_csrf = String.make 64 'd' in
+      seed_browser_session database ~session:first_session ~csrf:first_csrf
+        ~subject:"owner";
+      seed_browser_session database ~session:second_session ~csrf:second_csrf
+        ~subject:"owner";
+      let post session csrf path fields =
+        request port ~method_:"POST" path
+          ~headers:["Origin", "https://id.proof.example";
+                    "Content-Type", "application/json";
+                    "Cookie", "__Host-id_session=" ^ session ^
+                      "; __Host-id_csrf=" ^ csrf]
+          ~body:(Yojson.Safe.to_string (`Assoc
+            (("csrf", `String csrf) ::
+             List.map (fun (key, value) -> key, `String value) fields))) in
+      let anonymous_clock = clock_floor database in
+      expect "unknown session cannot begin passkey addition"
+        (String.starts_with ~prefix:"HTTP/1.1 403"
+          (post (String.make 64 'z') first_csrf "/passkeys/add/begin" []));
+      expect "unknown session leaves durable clock unchanged"
+        (anonymous_clock = clock_floor database);
+      for _ = 1 to 20 do
+        let begun = post first_session first_csrf "/passkeys/add/begin" [] in
+        expect "session permits bounded passkey attempt"
+          (String.starts_with ~prefix:"HTTP/1.1 200" begun);
+        let begun = response_body begun in
+        expect "session can cancel pending passkey attempt"
+          (String.starts_with ~prefix:"HTTP/1.1 200"
+            (post first_session first_csrf "/passkeys/add/cancel"
+              ["operation", json_field begun "operation";
+               "binding", json_field begun "binding"]))
+      done;
+      expect "twenty-first attempt of first session is rate limited"
+        (String.starts_with ~prefix:"HTTP/1.1 429"
+          (post first_session first_csrf "/passkeys/add/begin" []));
+      expect "second session has an independent limit"
+        (String.starts_with ~prefix:"HTTP/1.1 200"
+          (post second_session second_csrf "/passkeys/add/begin" [])));
     let socket = Filename.concat (Filename.dirname database) "r" in
     let uid = string_of_int (Unix.geteuid ()) in
     let other_uid = string_of_int (Unix.geteuid () + 1) in
-    seed_replacement database;
     let prepared = ref None in
     with_server
       ~mode:[ "--replacement-socket"; "owner"; socket; uid; other_uid ]

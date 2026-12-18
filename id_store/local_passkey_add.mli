@@ -55,7 +55,8 @@ val begin_ :
   headers:(string * string) list ->
   (begin_result, error) result
 (** Check genuine live session/Origin/CSRF and issue operation-bound UV step-up.
-    One pending,20 begins/minute,256 retained rows,64 active keys maximum.
+    One pending, 20 begins/minute and 256 retained rows per authenticated
+    session, 64 active keys maximum.
     Require matching sealed owner/RP and active key. Custody is domain-owned; no
     pending operation is adopted after a restart. *)
 

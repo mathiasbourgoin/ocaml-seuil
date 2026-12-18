@@ -39,7 +39,7 @@ val configure :
     SQLite open, as {!Local_db.open_current} documents. *)
 
 val begin_ : t -> grant_secret:string -> (begin_result, error) result
-(** Revalidate/open the private database, commit a durable clock preflight,
+(** Revalidate/open the private database, read the clock floor,
     then under one write lock require a live, unredeemed, passkey-only grant
     with matching local-recovery issuance audit, no migration invalidation,
     zero active passkeys for its stored subject and no live context for that
@@ -51,10 +51,18 @@ val begin_ : t -> grant_secret:string -> (begin_result, error) result
     may remain committed. The grant is not consumed by this operation. A
     caller supplies neither subject, RP nor time. *)
 
+val begin_browser : t -> grant_secret:string -> browser:Sealed_prelogin.context ->
+  mono_ns:(unit -> int64) ->
+  (begin_result, error) result
+(** Begin only for a valid local grant, storing the verified browser scope
+    digest in the same transaction. [mono_ns] is the service-owned monotonic
+    clock used to issue the sealed context; expiry is checked under the writer
+    lock and again before commit. An invalid grant leaves no durable write. *)
+
 val finish :
   t -> grant_secret:string -> context_handle:string ->
   response:Seuil.registration_response -> (string, error) result
-(** Reopen the validated location and commit a clock observation preflight.
+(** Reopen the validated location and read the clock floor.
     Under one write transaction, recheck the live audited grant and its
     issuance proof, migration invalidation, exact live context and challenge
     binding, and absence of active passkeys. The scoped challenge reader
@@ -65,3 +73,11 @@ val finish :
     is the credential identifier only after confirmed commit; this operation
     creates no session. A transaction error has [Indeterminate] outcome and
     must not be retried automatically. *)
+
+val finish_browser : t -> grant_secret:string -> context_handle:string ->
+  response:Seuil.registration_response -> browser:Sealed_prelogin.context ->
+  mono_ns:(unit -> int64) ->
+  (string, error) result
+(** Require the exact scope bound at Begin and insert its unique digest in
+    the same transaction as the verified registration and grant redemption.
+    [mono_ns] must be the clock used to issue that scope. *)

@@ -23,9 +23,18 @@ val configure : Local_db.location -> rp_id:string -> origin:string -> (t, error)
 (** Bind a checked location to the exact narrow HTTPS RP profile. *)
 val begin_ : t -> grant_secret:string -> (begin_result, error) result
 (** Ordinary owned Begin; bootstrap-linked grants refuse. *)
+val begin_browser : t -> grant_secret:string -> browser:Sealed_prelogin.context ->
+  mono_ns:(unit -> int64) ->
+  (begin_result, error) result
+(** Bind an authenticated browser scope to the grant-backed ceremony. *)
 val finish : t -> grant_secret:string -> context_handle:string ->
   response:Seuil.registration_response -> (string, error) result
 (** Ordinary owned Finish; no browser session and no bootstrap bypass. *)
+val finish_browser : t -> grant_secret:string -> context_handle:string ->
+  response:Seuil.registration_response -> browser:Sealed_prelogin.context ->
+  mono_ns:(unit -> int64) ->
+  (string, error) result
+(** Consume the exact browser scope in the registration transaction. *)
 val begin_on_connection : Connection.t -> t -> bootstrap:bool ->
   grant_secret:string -> (begin_result, error) result
 (** Trusted internal Begin joined to the enclosing custody transaction.

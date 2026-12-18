@@ -78,11 +78,10 @@ module type S = sig
       five-minute browser cookie. Issuance makes no durable write. The callback
       needs OS entropy; a restart invalidates pending cookies. *)
 
-  val create_enrolment_context :
-    t -> fresh_csrf:(unit -> (string, unit) result) ->
-    ((string * string), Prelogin.denial) result
-  (** Transitional durable context for the enrolment path until its own
-      ceremony is migrated. The shared pre-login quota still applies here. *)
+  val open_browser_context : t -> context:string -> csrf:string ->
+    (Sealed_prelogin.context, Begin_error.t) result
+  (** Authenticate a live browser cookie, RP binding and synchronizer without
+      writing. Callers must check it again on every browser operation. *)
 
   val begin_browser_context : t -> context:string -> csrf:string ->
     (string, Begin_error.t) result

@@ -23,7 +23,9 @@
    ceremony/audit state. Its legacy grants are invalidated in the same
    migration transaction, before the version advances. Version 8 adds immutable
    operator-approved runner bindings, hash-only credential status and fixed
-   durable audit facts; it issues no token and changes no browser logout. *)
+   durable audit facts; it issues no token and changes no browser logout.
+   Version 18 adds a nullable sealed-browser scope digest to enrolment
+   contexts; legacy in-process contexts retain NULL. *)
 let migrations =
   [
     ( 1,
@@ -475,8 +477,15 @@ let consumed_scope_migration =
     ) STRICT|};
   ])
 
+let enrolment_scope_migration =
+  (18, [
+    {|ALTER TABLE enrolment_contexts ADD COLUMN browser_scope_hash BLOB
+      CHECK(browser_scope_hash IS NULL OR length(browser_scope_hash)=32)|};
+  ])
+
 let migrations = migrations @
-  [onboarding_migration; consumer_onboarding_migration; consumed_scope_migration]
+  [onboarding_migration; consumer_onboarding_migration; consumed_scope_migration;
+   enrolment_scope_migration]
 
 let current_version =
   List.fold_left (fun highest (version, _) -> max highest version) 0 migrations
@@ -672,7 +681,17 @@ let layout =
                 (fun (object_name, kind, definition) ->
                   if object_name <> name then (object_name, kind, definition)
                   else
-                    let closing = String.rindex definition ')' in
+                    let closing =
+                      (* SQLite appends a new column before table-level CHECK
+                         constraints, which must remain last in CREATE TABLE. *)
+                      let marker = ",\n            CHECK ((" in
+                      let rec find index =
+                        if index + String.length marker > String.length definition
+                        then String.rindex definition ')'
+                        else if String.sub definition index (String.length marker) = marker
+                        then index
+                        else find (index + 1)
+                      in find 0 in
                     ( object_name,
                       kind,
                       String.sub definition 0 closing

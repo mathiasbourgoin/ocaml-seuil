@@ -392,20 +392,6 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
          (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false)
          value
 
-  let with_enrolment_connection enrolment run =
-    match Local_db.open_current enrolment.location with
-    | Error _ -> Error ()
-    | Ok connection ->
-        let result = try run connection with _ -> Error () in
-        ignore (Connection.close connection);
-        result
-
-  let current_second () =
-    let now = Dependencies.now () in
-    if Float.is_finite now && now >= 0. && now < float_of_int max_int then
-      Some (int_of_float now)
-    else None
-
   let enrolment_context t (req : request) =
     match
       ( header "origin" req.headers,
@@ -418,50 +404,19 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
         Some (context, csrf)
     | _ -> None
 
-  let enrolment_row enrolment ~context ~csrf check =
-    match current_second () with
-    | None -> Error ()
-    | Some now ->
-        with_enrolment_connection enrolment (fun connection ->
-            check connection ~now ~handle:context ~csrf)
-
   let enrolment_begin t enrolment req =
     match enrolment_context t req with
     | Some (browser_context, csrf)
       when exact_fields [ "csrf"; "grant" ] req.fields -> (
         let grant = Option.get (field "grant" req.fields) in
         if not (valid_grant grant) then refused 403
-        else
-          let unbound connection ~now ~handle ~csrf =
-            match Prelogin.live_challenge connection ~now ~handle ~csrf with
-            | Ok None -> Ok ()
-            | _ -> Error ()
-          in
-          match
-            enrolment_row enrolment ~context:browser_context ~csrf unbound
-          with
-          | Error () -> refused 403
-          | Ok () -> (
-              match
-                Local_enrolment.begin_ enrolment.coordinator ~grant_secret:grant
-              with
+        else match Login.open_browser_context t.login ~context:browser_context ~csrf with
+          | Error _ -> refused 403
+          | Ok browser ->
+              (match Local_enrolment.begin_browser enrolment.coordinator
+                       ~grant_secret:grant ~browser ~mono_ns:Dependencies.mono_ns with
               | Error _ -> refused 403
-              | Ok begun -> (
-                  let bind connection ~now ~handle ~csrf =
-                    match
-                      Connection.immediate connection (fun () ->
-                          Prelogin.bind_once connection ~now ~handle ~csrf
-                            ~value:begun.handle)
-                    with
-                    | Ok (Ok ()) -> Ok ()
-                    | _ -> Error ()
-                  in
-                  match
-                    enrolment_row enrolment ~context:browser_context ~csrf bind
-                  with
-                  | Error () -> refused 503
-                  | Ok () ->
-                      json_response 200
+              | Ok begun -> json_response 200
                         [
                           ("context", `String (base64url begun.handle));
                           ("challenge", `String (base64url begun.challenge));
@@ -470,7 +425,7 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
                               (String.sub t.issuer 8
                                  (String.length t.issuer - 8)) );
                           ("userVerification", `String "required");
-                        ])))
+                        ]))
     | _ -> refused 403
 
   let enrolment_finish t enrolment req =
@@ -492,42 +447,19 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
           when valid_grant grant
                && String.length handle = 32
                && client_data_json <> "" && attestation_object <> "" -> (
-            let check connection ~now ~handle:browser_handle ~csrf =
-              match
-                Prelogin.matches_binding connection ~now ~handle:browser_handle
-                  ~csrf ~value:handle
-              with
-              | Ok () -> Ok ()
-              | Error _ -> Error ()
-            in
-            match
-              enrolment_row enrolment ~context:browser_context ~csrf check
-            with
-            | Error () -> refused 403
-            | Ok () -> (
+            match Login.open_browser_context t.login ~context:browser_context ~csrf with
+            | Error _ -> refused 403
+            | Ok browser -> (
                 let response : Seuil.registration_response =
                   { client_data_json; attestation_object }
                 in
                 match
-                  Local_enrolment.finish enrolment.coordinator
-                    ~grant_secret:grant ~context_handle:handle ~response
+                  Local_enrolment.finish_browser enrolment.coordinator
+                    ~grant_secret:grant ~context_handle:handle ~response ~browser
+                    ~mono_ns:Dependencies.mono_ns
                 with
                 | Error _ -> refused 403
-                | Ok _ -> (
-                    let consume connection ~now ~handle ~csrf =
-                      match
-                        Connection.immediate connection (fun () ->
-                            Prelogin.consume connection ~now ~handle ~csrf)
-                      with
-                      | Ok (Ok ()) -> Ok ()
-                      | _ -> Error ()
-                    in
-                    match
-                      enrolment_row enrolment ~context:browser_context ~csrf
-                        consume
-                    with
-                    | Ok () -> respond 200 "Enrolment complete"
-                    | Error () -> refused 503)))
+                | Ok _ -> respond 200 "Enrolment complete"))
         | _ -> refused 403)
     | _ -> refused 403
 
@@ -558,28 +490,20 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
           Some(Some(String.sub part (index+1) (String.length part-index-1))) else None) parts in
     match occurrences with [Some value] when cookie_token value -> Some value | _ -> None
 
-  let onboarding_page ~deadline (location,_,clock) =
-    let valid_budget ()=Mtime.compare (clock ()) deadline < 0 in
-    if not(valid_budget ()) then refused 403 else
-    match Local_db.open_current ~deadline:(clock,deadline) location with
-    | Error _ -> refused 503
-    | Ok c ->
-      Fun.protect ~finally:(fun () -> ignore(Connection.close c)) (fun () ->
-        match Recovery_clock.preflight_with c ~now:Dependencies.now,
-          Safe_dependencies.fresh_session (),csrf_draw () with
-        | Ok (),Ok browser,Ok csrf when browser<>csrf && valid_budget () ->
-          let now=Dependencies.now () in
-          if not(Float.is_finite now && now>=0. && now<float_of_int max_int) then refused 403 else
-          (match Prelogin.create c ~now:(int_of_float now) ~handle:browser ~csrf with
-           | Ok () when valid_budget () ->
-             respond 200 ~extra:["Content-Type","text/html; charset=utf-8";
-               "Content-Security-Policy","default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
-               "Set-Cookie",cookie_attributes "__Host-id_onboarding" browser]
-               ("<!doctype html><meta name=viewport content=\"width=device-width\"><title>Accept invitation</title><main><h1>Create your passkey</h1><form id=onboarding method=post action=/onboarding/begin><input type=hidden name=csrf value=\"" ^ html_escape csrf ^
-                "\"><label>Invitation <input name=invitation type=password autocomplete=off required></label><button id=begin>Create passkey</button></form><button id=status-check disabled>Check result</button><button id=cancel disabled>Cancel pending registration</button><p id=result aria-live=polite></p><a href=/login>Sign in separately</a></main><script src=/onboarding.js defer></script>")
-           | Error Prelogin.Rate_limited | Error Prelogin.Capacity_exhausted -> refused 429
-           | Ok () -> refused 409 | Error _ -> refused 403)
-        | _ -> refused 403)
+  let onboarding_page ~deadline t =
+    match t.onboarding with
+    | None -> refused 404
+    | Some (_, _, clock) when Mtime.compare (clock ()) deadline >= 0 -> refused 403
+    | Some (_, _, clock) ->
+        (match Login.create_browser_context t.login ~fresh_csrf:csrf_draw with
+        | Ok (browser, csrf) when cookie_token browser && cookie_token csrf
+             && Mtime.compare (clock ()) deadline < 0 ->
+          respond 200 ~extra:["Content-Type","text/html; charset=utf-8";
+            "Content-Security-Policy","default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+            "Set-Cookie",cookie_attributes "__Host-id_onboarding" browser]
+            ("<!doctype html><meta name=viewport content=\"width=device-width\"><title>Accept invitation</title><main><h1>Create your passkey</h1><form id=onboarding method=post action=/onboarding/begin><input type=hidden name=csrf value=\"" ^ html_escape csrf ^
+             "\"><label>Invitation <input name=invitation type=password autocomplete=off required></label><button id=begin>Create passkey</button></form><button id=status-check disabled>Check result</button><button id=cancel disabled>Cancel pending registration</button><p id=result aria-live=polite></p><a href=/login>Sign in separately</a></main><script src=/onboarding.js defer></script>")
+        | _ -> refused 503)
 
   let onboarding_script = {|(() => {
     'use strict';
@@ -703,8 +627,11 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
       | Error _ -> refused 403 in
     match header "origin" req.headers,header "content-type" req.headers,
       header "x-id-onboarding" req.headers,onboarding_cookie req.headers,field "csrf" req.fields with
-    | Some origin,Some "application/json",Some "1",Some browser,Some csrf
+    | Some origin,Some "application/json",Some "1",Some token,Some csrf
       when origin=t.issuer && cookie_token csrf ->
+      (match Login.open_browser_context t.login ~context:token ~csrf with
+      | Error _ -> refused 403
+      | Ok browser ->
       let ok fields=Ok(json_response 200 fields) in
       (match req.path with
        | "/onboarding/begin" when exact_fields ["csrf";"invitation"] req.fields ->
@@ -731,7 +658,7 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
            | Ok () -> ok ["status",`String "closed"] | Error error -> Error error)
          else result(fun () -> match onboarding_status ~deadline coordinator ~browser ~csrf ~operation ~binding with
            | Error error -> Error error | Ok state -> ok ["status",`String state])
-       | _ -> refused 403)
+       | _ -> refused 403))
     | _ -> refused 403
 
   let add_post ~deadline coordinator (req : request) =
@@ -999,7 +926,7 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
         | "GET","/onboarding" when req.body_bytes=0 && req.fields=[] ->
           (match t.onboarding,deadline with
            | None,_ -> refused 404 | Some _,None -> refused 403
-           | Some onboarding,Some deadline -> onboarding_page ~deadline onboarding)
+           | Some _,Some deadline -> onboarding_page ~deadline t)
         | "POST",("/onboarding/begin"|"/onboarding/finish"|"/onboarding/cancel"|"/onboarding/status") ->
           (match t.onboarding,deadline with
            | None,_ -> refused 404 | Some _,None -> refused 403
@@ -1049,7 +976,7 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
             | None -> refused 404
             | Some _ -> (
                 match
-                  Login.create_enrolment_context t.login ~fresh_csrf:csrf_draw
+                  Login.create_browser_context t.login ~fresh_csrf:csrf_draw
                 with
                 | Ok (context, csrf)
                   when cookie_token context && cookie_token csrf ->
@@ -1074,8 +1001,6 @@ module Make (Dependencies : Local_login.DEPENDENCIES) = struct
                         id=status aria-live=polite></p><script \
                         src=enrolment.js defer></script>")
                 | Ok _ -> refused 503
-                | Error Prelogin.Rate_limited
-                | Error Prelogin.Capacity_exhausted -> refused 429
                 | Error _ -> refused 503))
         | "POST", "/enrolment/begin" -> (
             match t.enrolment with

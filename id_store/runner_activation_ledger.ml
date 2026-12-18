@@ -41,6 +41,11 @@ let clock c =
   let observed = Unix.gettimeofday () in
   Result.map_error (fun _ -> Refused) (Recovery_clock.observe_with c ~now:(fun () -> observed))
 let preflight c = transaction c (fun () -> let* _ = clock c in Ok ())
+let read_preflight c =
+  let observed = Unix.gettimeofday () in
+  Result.map_error (fun _ -> Refused)
+    (Recovery_clock.read_with c ~now:(fun () -> observed))
+  |> Result.map (fun _ -> ())
 let changed r = let* n = storage r in if n = 1 then Ok () else Error Refused
 let configure_verifier_with_deadline ?deadline ~database ~issuer ~audience ~trusted_keys () =
   if not (printable 255 issuer && printable 255 audience) ||

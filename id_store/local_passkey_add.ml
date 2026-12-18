@@ -263,8 +263,8 @@ let begin_ ~deadline t ~session ~csrf ~headers =
                "SELECT count(*),sum(CASE WHEN created_at > ?2 - 60 THEN 1 ELSE \
                 0 END),sum(CASE WHEN stage IN ('assertion','registration') \
                 THEN 1 ELSE 0 END) FROM owner_passkey_add_operations WHERE \
-                subject = ?1"
-               [ Text t.subject; Real now ])
+                session_hash = ?1"
+               [ Blob (hash session); Real now ])
         in
         let* () =
           match counts with
