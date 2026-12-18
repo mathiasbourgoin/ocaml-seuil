@@ -106,4 +106,5 @@
   eio_main
   mirage-crypto-rng
   mirage-crypto-rng.unix
+  mtime.clock.os
   unix))

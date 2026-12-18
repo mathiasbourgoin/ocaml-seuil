@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Compile login-boundary removals and require a real regression test to fail."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+SOURCE = Path(__file__).resolve().parents[2]
+TEST = "id_store/test/sealed_login.exe"
+STORE = "id_store/sealed_challenge_store.ml"
+LOGIN = "id_store/local_login.ml"
+CONSUME = """match Consumed_scope.insert c ~scope_hash ~key_id
+                ~expires_ns:scope_expiry with"""
+SUCCESS = """| Ok (Ok value) ->
+            (try clear_failure t credential_id with _ -> ());
+            Ok value"""
+POST_COMMIT = """| Ok (Ok value) ->
+            let raw = match prelogin with
+              | None -> Option.get candidate
+              | Some (cookie, _) -> Result.get_ok
+                  (Base64.decode ~pad:false
+                     ~alphabet:Base64.uri_safe_alphabet cookie) in
+            let scope_hash = Digestif.SHA256.(to_raw_string (digest_string raw)) in
+            let key_id = String.sub raw 1 16 in
+            let age = if Option.is_some prelogin then 300_000_000_000L
+                      else 60_000_000_000L in
+            let expires_ns = Int64.add (String.get_int64_be raw 17) age in
+            (match Consumed_scope.insert t.connection ~scope_hash ~key_id
+                     ~expires_ns with
+             | Ok () -> clear_failure t credential_id; Ok value
+             | Error _ -> Error Finish_error.Context_refused)"""
+
+CASES = (
+    ("write-on-anonymous-context-start", 0, {
+        LOGIN: [("| Ok context -> Ok (context, csrf)",
+                 """| Ok context ->
+               (match Prelogin.create t.connection ~now:(int_of_float instant)
+                        ~handle:context ~csrf with
+                | Ok () -> Ok (context, csrf)
+                | Error _ -> Error Context_error.Unavailable)""")],
+    }),
+    ("write-on-anonymous-challenge-begin", 0, {
+        LOGIN: [("""| Ok challenge -> Ok challenge
+              | Error _ -> Error Begin_error.Challenge_refused))""",
+                 """| Ok challenge ->
+                ignore (Webauthn.issue t.connection
+                          ~relying_party:t.relying_party ~now:instant ~ttl:60.);
+                Ok challenge
+              | Error _ -> Error Begin_error.Challenge_refused))""")],
+    }),
+    ("skip-single-use-insert", 0, {STORE: [(CONSUME, "match Ok () with")]}),
+    ("consume-after-ceremony-commit", 0, {
+        STORE: [(CONSUME, "match Ok () with")],
+        LOGIN: [(SUCCESS, POST_COMMIT)],
+    }),
+    ("accept-consumed-context-at-begin", 0, {
+        LOGIN: [("""match Consumed_scope.unused t.connection
+                    ~scope_hash:(Sealed_prelogin.context_hash opened) with""",
+                 "match Ok () with")],
+    }),
+    ("drop-per-credential-failure-limit", 2, {
+        LOGIN: [("if failure_allowed t credential_id checked_ns then Ok ()",
+                 "if true then Ok ()")],
+    }),
+    ("skip-consume-time-recheck", 5, {
+        STORE: [("if reference <> candidate || not (valid ()) then Seuil.Not_consumed",
+                 "if reference <> candidate then Seuil.Not_consumed")],
+    }),
+)
+
+
+def run(tree: Path, args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        args, cwd=tree, env={**os.environ, "ALCOTEST_COLOR": "never"},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        check=False, timeout=timeout,
+    )
+
+
+def build(tree: Path) -> None:
+    result = run(tree, ["dune", "build", "--root", str(tree), TEST], 180)
+    if result.returncode:
+        raise SystemExit(f"NOT_COMPILED:\n{result.stdout[-4000:]}")
+
+
+def case(tree: Path, index: int, should_pass: bool, label: str) -> None:
+    result = run(tree, [str(tree / "_build/default" / TEST),
+                        "test", "-v", "login", str(index)], 30)
+    if (result.returncode == 0) != should_pass:
+        status = "SURVIVED" if not should_pass else "baseline failed"
+        raise SystemExit(f"{status} {label}:\n{result.stdout[-4000:]}")
+    marker = "Test Successful" if should_pass else "1 failure!"
+    if marker not in result.stdout:
+        raise SystemExit(f"{label}: expected {marker}:\n{result.stdout[-4000:]}")
+
+
+def atomic_insert_contract(store: str, login: str) -> bool:
+    consume = store.split("let consume_challenge reference =", 1)
+    if len(consume) != 2:
+        return False
+    return (consume[1].count(CONSUME) == 1
+            and "Consumed_scope.insert t.connection" not in login)
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory(prefix="seuil-prelogin-login-mutations-") as temp:
+        tree = Path(temp) / "source"
+        shutil.copytree(
+            SOURCE, tree,
+            ignore=shutil.ignore_patterns(
+                ".git", "_build", "_opam", "node_modules", "__pycache__"
+            ),
+        )
+        originals = {name: (tree / name).read_text(encoding="utf-8")
+                     for name in (STORE, LOGIN)}
+        build(tree)
+        if not atomic_insert_contract(originals[STORE], originals[LOGIN]):
+            raise SystemExit("baseline atomic-insert source contract failed")
+        for index in {item[1] for item in CASES}:
+            case(tree, index, True, "baseline")
+        for name, index, edits in CASES:
+            for path, replacements in edits.items():
+                changed = originals[path]
+                for old, new in replacements:
+                    if changed.count(old) != 1:
+                        raise SystemExit(f"{name}: expected exactly one mutation site")
+                    changed = changed.replace(old, new)
+                (tree / path).write_text(changed, encoding="utf-8")
+            try:
+                build(tree)
+                if name == "consume-after-ceremony-commit":
+                    case(tree, index, True, name)
+                    if atomic_insert_contract(
+                        (tree / STORE).read_text(encoding="utf-8"),
+                        (tree / LOGIN).read_text(encoding="utf-8"),
+                    ):
+                        raise SystemExit(f"SURVIVED {name}: source gate accepted it")
+                else:
+                    case(tree, index, False, name)
+            finally:
+                for path in edits:
+                    (tree / path).write_text(originals[path], encoding="utf-8")
+            print(f"KILLED {name}")
+    print(f"sealed-login mutation PASS: {len(CASES)} compiled and killed")
+
+
+if __name__ == "__main__":
+    main()

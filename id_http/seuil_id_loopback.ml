@@ -10,9 +10,14 @@ let rec expected_refusal = function
 
 module Dependencies = struct
   let now () = Unix.gettimeofday ()
+  let mono_ns () = Mtime.to_uint64_ns (Mtime_clock.now ())
 
   let generator =
     Mirage_crypto_rng.create (module Mirage_crypto_rng_unix.Getentropy)
+
+  let fresh_bytes length =
+    try Ok (Mirage_crypto_rng.generate ~g:generator length)
+    with _ -> Error ()
 
   let fresh_session () =
     try

@@ -1,8 +1,9 @@
 # Stateless browser pre-login: design and migration contract
 
-Status: design for review. This document changes no runtime behavior. Line
-references describe the code at the start of this work; later steps must update
-the table and replace each claim with an executable check.
+Status: design record. Ordinary login now uses sealed contexts and challenges;
+enrolment, onboarding, passkey addition and runner issuance are still being
+migrated. Line references in the inventory describe the code at the start of
+this work. Remaining rows require executable checks before quota removal.
 
 ## Boundary and authority
 
@@ -28,7 +29,7 @@ grant and passkey addition uses a live session. It must not be copied into a
 security rule without these cases and tests. The property says nothing about
 CPU use, memory use, or availability under unbounded anonymous requests.
 
-## Current write inventory
+## Baseline write inventory before the sealed login path
 
 The paths below are transactionally reachable before a credential signature.
 “Rolled back” means the SQL can execute on a rejected request but does not
@@ -132,8 +133,10 @@ Rotation creates a new active key ID and retains the previous key in memory
 for at most 300 monotonic seconds, with each token's own shorter expiry still
 enforced. Only one previous key is accepted. A further rotation before the
 overlap ends explicitly invalidates the older key's remaining tokens. A
-rejected previous key and a forged current key get the same response. Key
-material is discarded on orderly shutdown; process termination invalidates it.
+rejected previous key and a forged current key get the same response. Closing
+the service makes the keyring inaccessible through its API; OCaml does not
+guarantee immediate zeroization of immutable strings. Process termination
+invalidates all pending tokens.
 Rotation and restart do not reopen a consumed context.
 
 Two independently started service instances sharing one SQLite store have
@@ -187,9 +190,12 @@ completed authenticated logins, never by anonymous starts.
   issuance. The shared `max_rate` and `max_live` limits can be removed only
   after the no-write property is checked end to end.
 - Failed assertions cannot increment a durable per-credential counter without
-  violating the no-write property. Use a bounded in-memory per-credential
-  admission counter after lookup, with explicit per-instance and restart
-  limits; a separate ingress admission policy remains necessary. A caller
+  violating the no-write property. The login path uses an in-memory counter
+  only after a registered credential lookup, with a 60-second window and five
+  verification failures per credential. Its memory use is bounded by the
+  registered credentials encountered, not unknown identifiers. Entries are
+  pruned during later failures and all counters reset on restart. A separate
+  ingress admission policy remains necessary. A caller
   that knows a credential ID may still delay that credential's login; the
   limit cannot be described as an availability guarantee. Invitation and
   session operations retain their existing durable per-authority bounds.

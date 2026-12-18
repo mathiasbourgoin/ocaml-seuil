@@ -26,25 +26,22 @@ library's guarantees and current limits.
 
 ## Loopback service availability limit
 
-The optional `seuil-id` loopback service shares one pre-login quota across all
-anonymous callers: 20 context creations per rolling minute and at most 256
-live contexts. This is a hard ceiling of 20 login starts per minute in total,
-including under ordinary load. One anonymous caller sustaining about 20
-creations per minute can keep every other caller's login start refused for as
-long as it continues. The store does not know an external client's origin and
-does not apply a per-client quota. An operator placing an ingress in front of
-the service must apply its own admission policy before forwarding requests.
-Per-client limits only raise the cost of exhausting the shared quota; they
-cannot ensure availability against distributed callers. Exposure beyond the
-isolated loopback profile is unsupported. Do not publish the raw loopback port
-or forward it to another host; a same-host proxy used for isolated integration
-needs its own admission policy. On a shared host, local processes can reach the
-loopback HTTP surface directly, bypass the ingress and exhaust the quota;
-isolate the service from untrusted local clients. The shared quota bounds
-context inserts and live contexts. A quota already at its limit is refused by
-read-only queries, without expired-row cleanup or SQLite's writer lock. An
-admitted request rechecks under the writer lock; if another request filled the
-quota first, this contender rolls back without cleanup or insertion. The
-quota does not bound request-processing cost or guarantee login
-availability. See the
+Ordinary login starts and assertion begins issue sealed, short-lived tokens
+without a durable write. A completed assertion inserts a unique context
+digest in the same transaction as the credential counter and session; a
+second challenge for that context cannot complete. Pending tokens become
+invalid after a service restart and are not portable across independently
+started instances. Five assertion-verification failures for one registered credential in a
+60-second monotonic window block that credential temporarily; this counter
+is in memory and resets on restart. A caller who knows a credential ID may
+delay that credential's login. These checks do not bound request-processing
+cost or ensure availability under anonymous traffic.
+
+Enrolment and onboarding still use a shared durable pre-login store with a
+20-creations-per-minute and 256-live-context ceiling across anonymous callers.
+That ceiling is not a per-client limit. Quota refusals use read-only queries;
+an admitted request rechecks under the writer lock. Apply an ingress admission
+policy before forwarding requests, and isolate the loopback service from
+untrusted local clients that can bypass such an ingress. Exposure beyond the
+isolated loopback profile is unsupported. See the
 [loopback service guide](id_http/README.md) for the deployment boundary.

@@ -1,5 +1,7 @@
 module type DEPENDENCIES = sig
   val now : unit -> float
+  val mono_ns : unit -> int64
+  val fresh_bytes : int -> (string, unit) result
   val fresh_session : unit -> (string, unit) result
   val audit : string -> unit
 end
@@ -16,8 +18,7 @@ module type S = sig
     type t = Closed | Invalid_time | Context_refused | Challenge_refused | Unavailable
   end
   module Context_error : sig
-    type t = Closed | Invalid_time | Entropy_refused | Clock_rewound
-      | Rate_limited | Capacity_exhausted | Unavailable
+    type t = Closed | Invalid_time | Entropy_refused | Unavailable
   end
   module Finish_error : sig
     type t = Closed | Invalid_time | Context_refused | Credential_refused
@@ -32,6 +33,8 @@ module type S = sig
   val begin_assertion : t -> (string, Begin_error.t) result
   val create_browser_context : t -> fresh_csrf:(unit -> (string, unit) result) ->
     ((string * string), Context_error.t) result
+  val create_enrolment_context : t -> fresh_csrf:(unit -> (string, unit) result) ->
+    ((string * string), Prelogin.denial) result
   val begin_browser_context : t -> context:string -> csrf:string ->
     (string, Begin_error.t) result
   val finish_assertion : t -> credential_id:string -> assertion:Seuil.assertion -> (string, Finish_error.t) result
@@ -48,7 +51,11 @@ module type S = sig
 end
 
 module Make (Dependencies : DEPENDENCIES) : S = struct
-  type t = { connection : Connection.t; relying_party : Seuil.relying_party; mutable closed : bool }
+  type failure_bucket = { since_ns : int64; failures : int }
+  type t = { connection : Connection.t; relying_party : Seuil.relying_party;
+             keyring : Sealed_prelogin.keyring;
+             failures : (string, failure_bucket) Hashtbl.t;
+             mutable failure_events : int; mutable closed : bool }
 
   module Start_error = struct
     type t = Configuration_hygiene_rejected | Store_refused | Unavailable
@@ -60,8 +67,7 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
     type t = Closed | Invalid_time | Context_refused | Challenge_refused | Unavailable
   end
   module Context_error = struct
-    type t = Closed | Invalid_time | Entropy_refused | Clock_rewound
-      | Rate_limited | Capacity_exhausted | Unavailable
+    type t = Closed | Invalid_time | Entropy_refused | Unavailable
   end
   module Finish_error = struct
     type t = Closed | Invalid_time | Context_refused | Credential_refused
@@ -83,14 +89,54 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
   let max_instant = float_of_int (max_int - 604_800)
   let valid_time now = Float.is_finite now && now >= 0. && now < max_instant
 
+  let failure_window_ns = 60_000_000_000L
+  let max_credential_failures = 5
+  let credential_key credential_id =
+    Digestif.SHA256.(to_raw_string (digest_string credential_id))
+
+  let failure_window_live now since =
+    Int64.unsigned_compare now since >= 0
+    && Int64.unsigned_compare (Int64.sub now since) failure_window_ns < 0
+
+  let failure_allowed t credential_id now_ns =
+    match Hashtbl.find_opt t.failures (credential_key credential_id) with
+    | None -> true
+    | Some bucket ->
+      if Int64.unsigned_compare now_ns bucket.since_ns < 0 then false
+      else if failure_window_live now_ns bucket.since_ns then
+        bucket.failures < max_credential_failures
+      else true
+
+  let record_failure t credential_id now_ns =
+      t.failure_events <- t.failure_events + 1;
+      if t.failure_events mod 128 = 0 then
+        Hashtbl.filter_map_inplace (fun _ bucket ->
+          if failure_window_live now_ns bucket.since_ns
+             || Int64.unsigned_compare now_ns bucket.since_ns < 0
+          then Some bucket else None) t.failures;
+      let key = credential_key credential_id in
+      let bucket = match Hashtbl.find_opt t.failures key with
+        | Some old when failure_window_live now_ns old.since_ns ->
+          { old with failures = min max_credential_failures (old.failures + 1) }
+        | Some old when Int64.unsigned_compare now_ns old.since_ns < 0 ->
+          { old with failures = max_credential_failures }
+        | _ -> { since_ns = now_ns; failures = 1 } in
+      Hashtbl.replace t.failures key bucket
+
+  let clear_failure t credential_id =
+    Hashtbl.remove t.failures (credential_key credential_id)
+
   let start ~database ~rp_id ~origin =
     if not (hygienic rp_id && hygienic origin) then Error Start_error.Configuration_hygiene_rejected
     else
-      try
+      match Sealed_prelogin.create_keyring ~fresh:Dependencies.fresh_bytes with
+      | Error _ -> Error Start_error.Unavailable
+      | Ok keyring -> try
         match Schema.open_for_service database with
         | Ok connection ->
           Ok { connection; relying_party = { Seuil.rp_id; origin; require_user_verification = true };
-               closed = false }
+               keyring; failures = Hashtbl.create 32;
+               failure_events = 0; closed = false }
         | Error (Schema.Absent _ | Schema.Older _ | Schema.Newer _ | Schema.Malformed _) ->
           Error Start_error.Store_refused
         | Error (Schema.Unavailable _) -> Error Start_error.Unavailable
@@ -108,6 +154,9 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
         Error Start_error.Configuration_hygiene_rejected
       else if Mtime.compare (now ()) deadline >= 0 then Error Start_error.Unavailable
       else
+        match Sealed_prelogin.create_keyring ~fresh:Dependencies.fresh_bytes with
+        | Error _ -> Error Start_error.Unavailable
+        | Ok keyring ->
         match Schema.open_for_service ~deadline:(now, deadline) database with
         | Error (Schema.Absent _ | Schema.Older _ | Schema.Newer _ | Schema.Malformed _) ->
             Error Start_error.Store_refused
@@ -130,7 +179,8 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
                   (fun () -> ignore (Connection.close connection))
               | Ok (Error _) -> ignore (Connection.close connection); Error Start_error.Unavailable
               | Ok (Ok connection) ->
-                  Ok {connection; relying_party={Seuil.rp_id;origin;require_user_verification=true};closed=false})
+                  Ok {connection; relying_party={Seuil.rp_id;origin;require_user_verification=true};
+                      keyring;failures=Hashtbl.create 32;failure_events=0;closed=false})
     in
     match !callback_failure with Some primary -> Connection.Foreign_primary.propagate primary | None -> outcome
 
@@ -141,7 +191,10 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
         let now = Dependencies.now () in
         if not (valid_time now) then Error Begin_error.Invalid_time
         else
-          match Webauthn.issue t.connection ~relying_party:t.relying_party ~now ~ttl:60. with
+          match Sealed_prelogin.seal_challenge t.keyring
+                  ~now_ns:(Dependencies.mono_ns ())
+                  ~fresh:Dependencies.fresh_bytes
+                  ~relying_party:t.relying_party ~context:None with
           | Ok challenge -> Ok challenge
           | Error _ -> Error Begin_error.Challenge_refused
       with _ -> Error Begin_error.Unavailable
@@ -153,19 +206,32 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
         let instant = Dependencies.now () in
         if not (valid_time instant) then Error Context_error.Invalid_time
         else
-          match Dependencies.fresh_session () with
+          match fresh_csrf () with
           | Error () -> Error Context_error.Entropy_refused
-          | Ok handle ->
-            (match fresh_csrf () with
-            | Error () -> Error Context_error.Entropy_refused
-            | Ok csrf ->
-            (match Prelogin.create t.connection ~now:(int_of_float instant) ~handle ~csrf with
-             | Ok () -> Ok (handle, csrf)
-             | Error Prelogin.Clock_rewound -> Error Context_error.Clock_rewound
-             | Error Prelogin.Rate_limited -> Error Context_error.Rate_limited
-             | Error Prelogin.Capacity_exhausted -> Error Context_error.Capacity_exhausted
-             | Error _ -> Error Context_error.Unavailable))
+          | Ok csrf ->
+            (match Sealed_prelogin.seal_context t.keyring
+                     ~now_ns:(Dependencies.mono_ns ())
+                     ~fresh:Dependencies.fresh_bytes
+                     ~relying_party:t.relying_party ~csrf with
+             | Ok context -> Ok (context, csrf)
+             | Error _ -> Error Context_error.Entropy_refused)
       with _ -> Error Context_error.Unavailable
+
+  let create_enrolment_context t ~fresh_csrf =
+    if t.closed then Error Prelogin.Unavailable
+    else
+      try
+        let instant = Dependencies.now () in
+        if not (valid_time instant) then Error Prelogin.Invalid_input
+        else
+          match Dependencies.fresh_session (), fresh_csrf () with
+          | Ok handle, Ok csrf ->
+            (match Prelogin.create t.connection ~now:(int_of_float instant)
+                     ~handle ~csrf with
+             | Ok () -> Ok (handle, csrf)
+             | Error reason -> Error reason)
+          | _ -> Error Prelogin.Invalid_input
+      with _ -> Error Prelogin.Unavailable
 
   let begin_browser_context t ~context ~csrf =
     if t.closed then Error Begin_error.Closed
@@ -174,25 +240,23 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
         let instant = Dependencies.now () in
         if not (valid_time instant) then Error Begin_error.Invalid_time
         else
-          let now = int_of_float instant in
-          let issued = Connection.immediate t.connection (fun () ->
-            let* _ =
-              match Prelogin.live_challenge t.connection ~now ~handle:context ~csrf with
-              | Ok value -> Ok value
-              | Error _ -> Error Begin_error.Context_refused in
-            let* challenge =
-              match Webauthn.issue t.connection ~relying_party:t.relying_party ~now:instant ~ttl:60. with
-              | Ok value -> Ok value
-              | Error _ -> Error Begin_error.Challenge_refused in
-            match Prelogin.bind_challenge t.connection ~now ~handle:context ~csrf ~challenge with
-            | Ok () -> Ok challenge
-            | Error _ -> Error Begin_error.Context_refused) in
-          match issued with
-          | Ok result -> result
-          | Error _ -> Error Begin_error.Unavailable
+          let now_ns = Dependencies.mono_ns () in
+          (match Sealed_prelogin.open_context t.keyring ~now_ns
+                   ~relying_party:t.relying_party ~csrf context with
+          | Error _ -> Error Begin_error.Context_refused
+          | Ok opened ->
+            match Consumed_scope.unused t.connection
+                    ~scope_hash:(Sealed_prelogin.context_hash opened) with
+            | Error _ -> Error Begin_error.Context_refused
+            | Ok () ->
+              (match Sealed_prelogin.seal_challenge t.keyring ~now_ns
+                       ~fresh:Dependencies.fresh_bytes
+                       ~relying_party:t.relying_party ~context:(Some opened) with
+              | Ok challenge -> Ok challenge
+              | Error _ -> Error Begin_error.Challenge_refused))
       with _ -> Error Begin_error.Unavailable
 
-  let finish t ~credential_id ~assertion ~fresh_csrf ~prelogin =
+  let finish t ~credential_id ~(assertion:Seuil.assertion) ~fresh_csrf ~prelogin =
     if t.closed then Error Finish_error.Closed
     else
       try
@@ -201,32 +265,59 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
         else
           let seconds = int_of_float now in
           let expiry = seconds + 604_800 in
+          let candidate = Sealed_prelogin.challenge_from_client_data
+              assertion.client_data_json in
+          let known_credential = ref false in
+          let failure_sample = ref None in
           let audit_session line =
             match fresh_csrf with
             | None -> Dependencies.audit line
             | Some _ -> ()
           in
           let performed = Connection.immediate t.connection (fun () ->
-            let* context_challenge =
+            let* opened_context =
               match prelogin with
               | None -> Ok None
               | Some (context, csrf) ->
-                (match Prelogin.live_challenge t.connection ~now:seconds ~handle:context ~csrf with
-                 | Ok (Some challenge_hash) -> Ok (Some challenge_hash)
-                 | _ -> Error Finish_error.Context_refused) in
+                (match Sealed_prelogin.open_context t.keyring
+                         ~now_ns:(Dependencies.mono_ns ())
+                         ~relying_party:t.relying_party ~csrf context with
+                 | Ok opened -> Ok (Some opened)
+                 | Error _ -> Error Finish_error.Context_refused) in
+            let* () = match opened_context with
+              | None -> Ok ()
+              | Some opened ->
+                (match Consumed_scope.unused t.connection
+                         ~scope_hash:(Sealed_prelogin.context_hash opened) with
+                | Ok () -> Ok ()
+                | Error _ -> Error Finish_error.Context_refused) in
             let* found =
               match Passkey.lookup t.connection ~credential_id with
               | Ok (Passkey.Found { subject; credential }) -> Ok (subject, credential)
               | Ok Passkey.Unknown_or_inactive -> Error Finish_error.Credential_refused
               | Error _ -> Error Finish_error.Unavailable in
             let subject, credential = found in
-            let storage =
-              match context_challenge with
-              | None -> Webauthn.storage t.connection ~now
-              | Some challenge_hash -> Prelogin.scoped_storage t.connection ~now ~challenge_hash in
+            known_credential := true;
+            let checked_ns = Dependencies.mono_ns () in
+            failure_sample := Some checked_ns;
+            let* () = if failure_allowed t credential_id checked_ns then Ok ()
+              else Error Finish_error.Credential_refused in
+            let* candidate = match candidate with
+              | Some raw -> Ok raw
+              | None -> Error (Finish_error.Assertion_refused
+                                 Seuil.Challenge_not_issued) in
+            let* storage =
+              match Sealed_challenge_store.storage t.connection
+                      ~keyring:t.keyring ~relying_party:t.relying_party
+                      ~context:opened_context ~candidate ~now
+                      ~mono_ns:Dependencies.mono_ns with
+              | Ok store -> Ok store
+              | Error () -> Error Finish_error.Context_refused in
             let* accepted =
               match Seuil.assertion_ceremony_read storage t.relying_party credential assertion now with
               | Ok accepted -> Ok accepted
+              | Error Seuil.Challenge_already_consumed
+                when Option.is_some prelogin -> Error Finish_error.Context_refused
               | Error reason -> Error (Finish_error.Assertion_refused reason) in
             let* () =
               match Passkey.advance_sign_count t.connection ~credential_id
@@ -269,17 +360,19 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
                        csrf <> context && csrf <> context_csrf) ->
                   (match Browser_session.bind t.connection ~session:handle ~csrf with
                   | Error _ -> Error Finish_error.Unavailable
-                  | Ok () ->
-                    (match prelogin with
-                    | None -> Ok (handle, Some csrf)
-                    | Some (context, context_csrf) ->
-                      (match Prelogin.consume t.connection ~now:seconds ~handle:context ~csrf:context_csrf with
-                      | Ok () -> Ok (handle, Some csrf)
-                      | Error _ -> Error Finish_error.Context_refused)))
+                  | Ok () -> Ok (handle, Some csrf))
                 | Ok _ -> Error Finish_error.Unavailable))
             | Error _ -> Error Finish_error.Unavailable) in
           match performed with
-          | Ok result -> result
+          | Ok (Ok value) ->
+            (try clear_failure t credential_id with _ -> ());
+            Ok value
+          | Ok (Error (Finish_error.Assertion_refused _ as reason)) ->
+            (match !known_credential, !failure_sample with
+            | true, Some sampled -> record_failure t credential_id sampled
+            | _ -> ());
+            Error reason
+          | Ok (Error reason) -> Error reason
           | Error _ -> Error Finish_error.Unavailable
       with _ -> Error Finish_error.Unavailable
 

@@ -7,15 +7,19 @@ type keyring = { active : key; previous : retiring option }
 type context = {
   scope_hash : string;
   issued_at : int64;
+  key_id : string;
+  issuer_fingerprint : string;
   relying_party : Seuil.relying_party;
 }
 
 let context_hash context = context.scope_hash
+let context_key_id context = context.key_id
 
 let context_age = 300_000_000_000L
 let challenge_age = 60_000_000_000L
 let context_length = 121
 let challenge_length = 122
+let context_expires_ns context = Int64.add context.issued_at context_age
 let zero32 = String.make 32 '\000'
 let dummy_key = zero32
 
@@ -103,6 +107,10 @@ let digest_equal a b =
   | Some a, Some b -> Digestif.SHA256.equal a b
   | _ -> false
 
+let context_owned ring ~now_ns context =
+  let secret, known = key_for ring ~now_ns context.key_id in
+  known && digest_equal context.issuer_fingerprint (hash secret)
+
 let context_domain = "seuil-id/context/v1\000"
 let challenge_domain = "seuil-id/challenge/v1\000"
 let b64 value = Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet value
@@ -117,6 +125,28 @@ let unb64_cookie value =
     match Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet value with
     | Ok raw when String.length raw = context_length && b64 raw = value -> Some raw
     | _ -> None
+
+let challenge_from_client_data json =
+  try
+    match Yojson.Safe.from_string json with
+    | `Assoc fields ->
+      let once name =
+        match List.filter_map
+                (fun (key, value) -> if key = name then Some value else None)
+                fields with
+        | [ `String value ] -> Some value
+        | _ -> None in
+      (match once "type", once "challenge", once "origin" with
+      | Some "webauthn.get", Some encoded, Some _
+        when String.length encoded = 163 ->
+        (match Base64.decode ~pad:false
+                 ~alphabet:Base64.uri_safe_alphabet encoded with
+        | Ok raw when String.length raw = challenge_length
+                      && b64 raw = encoded -> Some raw
+        | _ -> None)
+      | _ -> None)
+    | _ -> None
+  with _ -> None
 
 let seal_context ring ~now_ns ~fresh ~relying_party ~csrf =
   if not (policy_valid relying_party) || String.length csrf < 32 then
@@ -149,12 +179,14 @@ let open_context ring ~now_ns ~relying_party ~csrf cookie =
        || not (digest_equal stored_csrf (hash csrf))
        || not (live ~now_ns issued_at context_age)
     then Error Refused
-    else Ok { scope_hash = hash raw; issued_at; relying_party }
+    else Ok { scope_hash = hash raw; issued_at; key_id = id;
+              issuer_fingerprint = hash key; relying_party }
 
 let seal_challenge ring ~now_ns ~fresh ~relying_party ~context =
   if not (policy_valid relying_party)
      || Option.fold ~none:false ~some:(fun c ->
           not (policy_same c.relying_party relying_party)
+          || not (context_owned ring ~now_ns c)
           || not (live ~now_ns c.issued_at context_age)) context
   then Error Invalid_input
   else
@@ -187,6 +219,7 @@ let open_challenge ring ~now_ns ~relying_party ~context raw =
       | None -> mode = '\000' && digest_equal scope_hash zero32
       | Some c ->
         mode = '\001' && policy_same c.relying_party relying_party
+        && context_owned ring ~now_ns c
         && live ~now_ns c.issued_at context_age
         && Int64.unsigned_compare issued_at c.issued_at >= 0
         && digest_equal scope_hash c.scope_hash in

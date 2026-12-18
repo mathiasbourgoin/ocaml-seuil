@@ -51,8 +51,12 @@
   browser_session
   prelogin
   sealed_prelogin
+  consumed_scope
+  sealed_challenge_store
   spawn)
  (private_modules
+  consumed_scope
+  sealed_challenge_store
   enrolment_transaction
   recovery_transaction
   revocation_transaction

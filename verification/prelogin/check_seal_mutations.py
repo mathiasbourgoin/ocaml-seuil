@@ -54,6 +54,18 @@ CASES = (
         "  | Some supplied -> String.equal (Digestif.SHA256.to_raw_string expected) (Digestif.SHA256.to_raw_string supplied)",
         None,
     ),
+    (
+        "accept-duplicate-client-fields",
+        "        | [ `String value ] -> Some value",
+        "        | `String value :: _ -> Some value",
+        8,
+    ),
+    (
+        "accept-foreign-context-object",
+        "          || not (context_owned ring ~now_ns c)",
+        "          || false",
+        1,
+    ),
 )
 
 

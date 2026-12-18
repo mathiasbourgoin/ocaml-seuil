@@ -82,6 +82,9 @@ let wrong_key_and_policy () =
   Alcotest.(check bool) "other instance refuses context" true
     (refused (Seal.open_context other ~now_ns:time ~relying_party:rp
        ~csrf token));
+  Alcotest.(check bool) "other instance cannot seal from foreign context" true
+    (Seal.seal_challenge other ~now_ns:time ~fresh:(fresh 'n')
+       ~relying_party:rp ~context:(Some ctx) = Error Seal.Invalid_input);
   Alcotest.(check bool) "wrong CSRF refuses context" true
     (refused (Seal.open_context keys ~now_ns:time ~relying_party:rp
        ~csrf:(String.make 32 'w') token));
@@ -242,6 +245,34 @@ let invalid_entropy () =
     (Seal.seal_challenge keys ~now_ns:time ~fresh:short
        ~relying_party:rp ~context:None = Error Seal.Entropy_unavailable)
 
+let client_data_extraction () =
+  let issued = challenge (ring ()) None in
+  let encoded = encode issued in
+  let json challenge =
+    {|{"type":"webauthn.get","challenge":"|} ^ challenge ^
+    {|","origin":"https://id.example"}|} in
+  Alcotest.(check bool) "exact challenge extracted" true
+    (Seal.challenge_from_client_data (json encoded) = Some issued);
+  let duplicate =
+    {|{"type":"webauthn.get","challenge":"|} ^ encoded ^
+    {|","origin":"https://id.example","challenge":"|} ^ encoded ^ {|"}|} in
+  Alcotest.(check bool) "duplicate challenge refused" true
+    (Seal.challenge_from_client_data duplicate = None);
+  let duplicate_type =
+    {|{"type":"webauthn.get","challenge":"|} ^ encoded ^
+    {|","origin":"https://id.example","type":"webauthn.get"}|} in
+  Alcotest.(check bool) "duplicate type refused" true
+    (Seal.challenge_from_client_data duplicate_type = None);
+  let duplicate_origin =
+    {|{"type":"webauthn.get","challenge":"|} ^ encoded ^
+    {|","origin":"https://id.example","origin":"https://id.example"}|} in
+  Alcotest.(check bool) "duplicate origin refused" true
+    (Seal.challenge_from_client_data duplicate_origin = None);
+  Alcotest.(check bool) "trailing data refused" true
+    (Seal.challenge_from_client_data (json encoded ^ "x") = None);
+  Alcotest.(check bool) "noncanonical challenge refused" true
+    (Seal.challenge_from_client_data (json (encoded ^ "=")) = None)
+
 let () = Alcotest.run "sealed prelogin" [
   "tokens", [
     Alcotest.test_case "round trip and exact lengths" `Quick round_trip;
@@ -252,5 +283,6 @@ let () = Alcotest.run "sealed prelogin" [
     Alcotest.test_case "context and mode binding" `Quick context_binding;
     Alcotest.test_case "rotation and restart" `Quick rotation_and_restart;
     Alcotest.test_case "invalid entropy" `Quick invalid_entropy;
+    Alcotest.test_case "client data extraction" `Quick client_data_extraction;
   ];
 ]
