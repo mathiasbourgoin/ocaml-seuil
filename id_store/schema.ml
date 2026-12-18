@@ -481,6 +481,10 @@ let enrolment_scope_migration =
   (18, [
     {|ALTER TABLE enrolment_contexts ADD COLUMN browser_scope_hash BLOB
       CHECK(browser_scope_hash IS NULL OR length(browser_scope_hash)=32)|};
+    {|ALTER TABLE runner_issuance_audit ADD COLUMN browser_session_hash BLOB
+      CHECK(browser_session_hash IS NULL OR length(browser_session_hash)=32)|};
+    {|CREATE INDEX runner_issuance_browser_session_time
+      ON runner_issuance_audit(browser_session_hash, observed_at)|};
   ])
 
 let migrations = migrations @

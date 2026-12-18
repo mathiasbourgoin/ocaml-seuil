@@ -78,6 +78,21 @@ let compatible_browser_profile t ~database ~issuer =
   own t.verification && database = t.verification.database
   && issuer = t.verification.issuer
 
+let browser_issuance_per_minute = 60
+
+let browser_budget c ~session_hash ~observed =
+  let since = if observed < 60_000_000 then 0 else observed - 60_000_000 + 1 in
+  let* rows = storage (Connection.select c
+    "SELECT COUNT(*) FROM runner_issuance_audit WHERE browser_session_hash = ?1 AND observed_at >= ?2"
+    [Blob session_hash; Int since]) in
+  match rows with
+  | [[Some count]] ->
+    (match int_of_string_opt count with
+    | Some n when n >= 0 && n < browser_issuance_per_minute -> Ok ()
+    | Some _ -> Error Refused
+    | None -> Error Unavailable)
+  | _ -> Error Unavailable
+
 let issue_with_deadline ?deadline ?browser ?expected t ~client ~registration_id ~scopes ~lifetime_seconds =
   let expired () = match deadline with
     | None -> false
@@ -128,7 +143,8 @@ let issue_with_deadline ?deadline ?browser ?expected t ~client ~registration_id 
             (Browser_request.check ~issuer:origin ~headers ~csrf_token:(Some csrf)
               ~lookup:(Browser_session.lookup c ~now)) in
           (match Session.authenticate c ~session ~now ~idle_timeout:43_200 with
-          | Ok (Session.Authenticated subject) when subject = owner -> Ok ()
+          | Ok (Session.Authenticated subject) when subject = owner ->
+            browser_budget c ~session_hash:(hash session) ~observed
           | Ok _ -> Error Refused
           | Error _ -> Error Unavailable) in
       let* () = gate () in
@@ -150,9 +166,12 @@ let issue_with_deadline ?deadline ?browser ?expected t ~client ~registration_id 
       let* () = changed (Connection.run c
         "INSERT INTO runner_authorization_sessions (sid_hash, registration_id, jti_hash, authorized_at) VALUES (?1, ?2, ?3, ?4)"
         [Blob (hash sid); Text registration_id; Blob jti_hash; Int now]) in
+      let browser_session_hash = match browser with
+        | None -> Null
+        | Some (_, _, _, session, _, _) -> Blob (hash session) in
       let* () = changed (Connection.run c
-        "INSERT INTO runner_issuance_audit (registration_id, jti_hash, event, observed_at) VALUES (?1, ?2, 'credential-issued', ?3)"
-        [Text registration_id; Blob jti_hash; Int observed]) in
+        "INSERT INTO runner_issuance_audit (registration_id, jti_hash, event, observed_at, browser_session_hash) VALUES (?1, ?2, 'credential-issued', ?3, ?4)"
+        [Text registration_id; Blob jti_hash; Int observed; browser_session_hash]) in
       Ok token)) in
   match outcome with
   | Ok _ when expired () -> Error Indeterminate

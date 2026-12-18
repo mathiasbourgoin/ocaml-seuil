@@ -73,6 +73,13 @@ val compatible_browser_profile : issuer_context -> database:string -> issuer:str
 (** Pure comparison with the retained exact database/origin and owned domain.
     This grants no authority and performs no database lookup. *)
 
+val browser_budget : Connection.t -> session_hash:string ->
+  observed:int -> (unit, error) result
+(** Check the rolling 60-second issuance limit for one authenticated browser
+    session. The caller must enforce session authentication separately and
+    perform this check in the same writer transaction as the issuance audit
+    insert. This check grants no authority. *)
+
 val issue_session_before : now:(unit -> Mtime.t) -> deadline:Mtime.t -> issuer_context ->
   client:Seuil_id_client_registry.Client_registry_v1.authenticated_confidential ->
   registration_id:string -> runner_id:string -> owner_subject:string ->
@@ -84,7 +91,8 @@ val issue_session_before : now:(unit -> Mtime.t) -> deadline:Mtime.t -> issuer_c
     issuance connection. Touch rolls back with issuance refusal. Supported
     scopes are runner:create, pty:read plus pty:write, or the distinct
     runner:publish publication-only scope; this is not a
-    permanent generic issuer ceiling. All trusted profile arguments are fixed
+    permanent generic issuer ceiling. At most 60 credentials may be issued
+    per authenticated browser session in any rolling minute. All trusted profile arguments are fixed
     by the host, never selected from browser principal claims. Original budget
     and indeterminate/no-output semantics match issue_before. *)
 

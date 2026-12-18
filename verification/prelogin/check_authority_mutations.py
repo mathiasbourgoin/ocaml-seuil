@@ -106,7 +106,8 @@ def run(tree: Path, args: list[str], timeout: int) -> subprocess.CompletedProces
 
 def build(tree: Path) -> None:
     result = run(tree, ["dune", "build", "--root", str(tree),
-                        "test/id_http_loopback.exe", "id_http/seuil_id_loopback.exe"], 180)
+                        "test/id_http_loopback.exe", "id_http/seuil_id_loopback.exe",
+                        "id_store/test/runner_browser_budget.exe"], 180)
     if result.returncode:
         raise SystemExit(f"NOT_COMPILED:\n{result.stdout[-4000:]}")
 
@@ -122,6 +123,19 @@ def test(tree: Path, should_pass: bool, label: str) -> None:
 def runner_contract(text: str) -> bool:
     return ("| Some _ -> Runner_activation_ledger.read_preflight c" in text
             and "let* observed = clock c in" in text)
+
+
+def runner_budget_contract(text: str) -> bool:
+    return ("| Ok (Session.Authenticated subject) when subject = owner ->\n"
+            "            browser_budget c ~session_hash:(hash session) ~observed" in text
+            and "INSERT INTO runner_issuance_audit (registration_id, jti_hash, event, observed_at, browser_session_hash)" in text)
+
+
+def test_runner_budget(tree: Path, should_pass: bool, label: str) -> None:
+    result = run(tree, [str(tree / "_build/default/id_store/test/runner_browser_budget.exe")], 60)
+    if (result.returncode == 0) != should_pass:
+        status = "SURVIVED" if not should_pass else "baseline failed"
+        raise SystemExit(f"{status} {label}:\n{result.stdout[-4000:]}")
 
 
 def enrolment_commit_age_contract(text: str) -> bool:
@@ -147,8 +161,11 @@ def main() -> None:
         originals = {path: (tree / path).read_text(encoding="utf-8") for path in paths}
         build(tree)
         test(tree, True, "baseline")
+        test_runner_budget(tree, True, "baseline browser budget")
         if not runner_contract(originals[RUNNER]):
             raise SystemExit("baseline runner authority contract failed")
+        if not runner_budget_contract(originals[RUNNER]):
+            raise SystemExit("baseline runner budget contract failed")
         if not enrolment_commit_age_contract(originals[ENROLMENT]):
             raise SystemExit("baseline enrolment commit-age contract failed")
         if not onboarding_commit_age_contract(originals[ONBOARDING]):
@@ -179,6 +196,27 @@ def main() -> None:
             raise SystemExit("SURVIVED browser-runner-clock-preflight")
         print("KILLED browser-runner-clock-preflight (source routing contract)")
         (tree / RUNNER).write_text(originals[RUNNER], encoding="utf-8")
+        budget_mutant = originals[RUNNER].replace(
+            "let browser_issuance_per_minute = 60",
+            "let browser_issuance_per_minute = 61")
+        if budget_mutant == originals[RUNNER]:
+            raise SystemExit("runner budget limit mutation site missing")
+        (tree / RUNNER).write_text(budget_mutant, encoding="utf-8")
+        build(tree)
+        test_runner_budget(tree, False, "browser-runner-budget-limit")
+        print("KILLED browser-runner-budget-limit")
+        (tree / RUNNER).write_text(originals[RUNNER], encoding="utf-8")
+        budget_call_mutant = originals[RUNNER].replace(
+            "browser_budget c ~session_hash:(hash session) ~observed",
+            "Ok ()")
+        if budget_call_mutant == originals[RUNNER]:
+            raise SystemExit("runner budget call mutation site missing")
+        (tree / RUNNER).write_text(budget_call_mutant, encoding="utf-8")
+        build(tree)
+        if runner_budget_contract(budget_call_mutant):
+            raise SystemExit("SURVIVED browser-runner-budget-call")
+        print("KILLED browser-runner-budget-call (source routing contract)")
+        (tree / RUNNER).write_text(originals[RUNNER], encoding="utf-8")
         enrolment_mutant = originals[ENROLMENT].replace(
             "Connection.immediate ~before_commit:(fun () -> scope_live ~mono_ns browser) c f",
             "Connection.immediate ~before_commit:(fun () -> Ok ()) c f")
@@ -200,7 +238,7 @@ def main() -> None:
         if onboarding_commit_age_contract(onboarding_mutant):
             raise SystemExit("SURVIVED onboarding-commit-age-check")
         print("KILLED onboarding-commit-age-check (source routing contract)")
-    print(f"authority-path mutation PASS: {len(CASES) + 3} compiled and killed")
+    print(f"authority-path mutation PASS: {len(CASES) + 5} compiled and killed")
 
 
 if __name__ == "__main__":
