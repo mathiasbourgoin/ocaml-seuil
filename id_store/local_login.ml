@@ -47,6 +47,7 @@ module type S = sig
     fresh_csrf:(unit -> (string, unit) result) ->
     ((string * string), Finish_error.t) result
   val whoami : t -> session:string -> (string, Whoami_error.t) result
+  val observe_sql : t -> (string -> unit) -> (unit, Connection.error) result
   val close : t -> (unit, Close_error.t) result
 end
 
@@ -223,8 +224,6 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
         else
           let seconds = int_of_float now in
           let expiry = seconds + 604_800 in
-          let candidate = Sealed_prelogin.challenge_from_client_data
-              assertion.client_data_json in
           let known_credential = ref false in
           let failure_sample = ref None in
           let audit_session line =
@@ -232,6 +231,36 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
             | None -> Dependencies.audit line
             | Some _ -> ()
           in
+          let preflight =
+            let* opened_context =
+              match prelogin with
+              | None -> Ok None
+              | Some (context, csrf) ->
+                (match Sealed_prelogin.open_context t.keyring
+                         ~now_ns:(Dependencies.mono_ns ())
+                         ~relying_party:t.relying_party ~csrf context with
+                 | Ok opened -> Ok (Some opened)
+                 | Error _ -> Error Finish_error.Context_refused) in
+            let* () = match opened_context with
+              | None -> Ok ()
+              | Some opened ->
+                (match Consumed_scope.unused t.connection
+                         ~scope_hash:(Sealed_prelogin.context_hash opened) with
+                | Ok () -> Ok ()
+                | Error _ -> Error Finish_error.Context_refused) in
+            let* candidate = match Sealed_prelogin.challenge_from_client_data
+                assertion.client_data_json with
+              | Some raw -> Ok raw
+              | None -> Error (Finish_error.Assertion_refused
+                                   Seuil.Challenge_not_issued) in
+            let* () = match Sealed_prelogin.open_challenge t.keyring
+                ~now_ns:(Dependencies.mono_ns ())
+                ~relying_party:t.relying_party ~context:opened_context candidate with
+              | Ok () -> Ok ()
+              | Error _ -> Error (Finish_error.Assertion_refused
+                                   Seuil.Challenge_not_issued) in
+            Ok candidate in
+          let* candidate = preflight in
           let performed = Connection.immediate t.connection (fun () ->
             let* opened_context =
               match prelogin with
@@ -258,10 +287,6 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
             known_credential := true;
             let checked_ns = Dependencies.mono_ns () in
             failure_sample := Some checked_ns;
-            let* candidate = match candidate with
-              | Some raw -> Ok raw
-              | None -> Error (Finish_error.Assertion_refused
-                                 Seuil.Challenge_not_issued) in
             let* storage =
               match Sealed_challenge_store.storage t.connection
                       ~keyring:t.keyring ~relying_party:t.relying_party
@@ -364,6 +389,8 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
           | Ok _ -> Error Whoami_error.Session_refused
           | Error _ -> Error Whoami_error.Unavailable
       with _ -> Error Whoami_error.Unavailable
+
+  let observe_sql t observer = Connection.observe t.connection observer
 
   let close t =
     if t.closed then Error Close_error.Already_closed

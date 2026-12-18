@@ -175,7 +175,8 @@ At completion, insert only `H(raw context token)` into a table with a unique
 `scope_hash`; for context-free assertions insert `H(raw challenge token)`.
 The row also carries the public key ID and token expiry, not a plaintext
 secret. The insert
-happens inside the same immediate transaction as core ceremony consumption,
+follows read-only sealed-token authentication. It happens inside the same
+immediate transaction as core ceremony consumption,
 the counter update, session insertion and CSRF binding. Onboarding and
 enrolment completion must use the same unique insert in the transaction that
 registers the credential or redeems the grant. A uniqueness failure refuses

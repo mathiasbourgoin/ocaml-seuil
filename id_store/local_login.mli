@@ -92,7 +92,8 @@ module type S = sig
   val finish_assertion :
     t -> credential_id:string -> assertion:Seuil.assertion -> (string, Finish_error.t) result
   (** Verify a genuine signed assertion against the active stored passkey,
-      consume its challenge digest, guard its counter, and insert a hash-only session
+      authenticate the sealed challenge before taking the writer lock, then
+      consume its digest, guard its counter, and insert a hash-only session
       in one immediate transaction. Only a committed session is delivered.
       The stored credential supplies the subject. Invalid signatures for known
       credentials are counted in bounded service-instance memory; unknown IDs
@@ -122,7 +123,8 @@ module type S = sig
     ((string * string), Finish_error.t) result
   (** The signed challenge must authenticate under the live sealed context;
       Seuil's verifier sees only the exact candidate from signed client data.
-      One immediate transaction inserts the unique context digest, guards
+      The sealed context and challenge are checked without a writer lock. One
+      immediate transaction rechecks the context, inserts the unique context digest, guards
       the passkey counter, and inserts a distinct browser session plus
       synchronizer hash. A repeat context refuses as [Context_refused].
       A repeated context or synchronizer drawn as session handle or new
@@ -132,6 +134,11 @@ module type S = sig
   val whoami : t -> session:string -> (string, Whoami_error.t) result
   (** Authenticate a local opaque handle with a 12-hour idle limit. The result
       is the stored subject, not authorization for a consumer resource. *)
+
+  val observe_sql : t -> (string -> unit) -> (unit, Connection.error) result
+  (** Install a statement-text observer on this login connection. It sees no
+      bound values. The connection's ownership and reentrancy rules apply;
+      use it to inspect transaction ordering in integration tests. *)
 
   val close : t -> (unit, Close_error.t) result
   (** Close from the owning domain. A failed close leaves the context usable. *)

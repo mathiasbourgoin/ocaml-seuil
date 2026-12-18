@@ -39,6 +39,17 @@ cannot block a later valid assertion by the holder. Signature verification
 cost per request is not bounded by the store, so these checks do not ensure
 availability under anonymous traffic.
 
+Login completion authenticates the sealed context and challenge and checks for
+an already consumed browser context before asking SQLite for its writer lock.
+Forged, expired, malformed and context-mismatched tokens, as well as a
+consumed browser context, therefore do not request that lock. A replayed
+context-free challenge can reach the writer transaction before its unique
+digest insert refuses it. A live unused sealed challenge can also reach the writer
+transaction even when the credential is unknown or its signature is invalid;
+those refusals roll back without a durable write. The transaction rechecks
+the context and single-use digest before relying on them. This ordering does
+not bound verification cost or promise equal total response timing.
+
 A valid locally audited grant or invitation is required before registration
 state is created. Registration consumes the browser context digest in the same
 transaction as the grant or invitation. Onboarding permits at most three

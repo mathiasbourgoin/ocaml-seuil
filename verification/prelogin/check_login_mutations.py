@@ -23,7 +23,7 @@ SUCCESS = """| Ok (Ok value) ->
             Ok value"""
 POST_COMMIT = """| Ok (Ok value) ->
             let raw = match prelogin with
-              | None -> Option.get candidate
+              | None -> candidate
               | Some (cookie, _) -> Result.get_ok
                   (Base64.decode ~pad:false
                      ~alphabet:Base64.uri_safe_alphabet cookie) in
@@ -68,18 +68,52 @@ CASES = (
                  "match Ok () with")],
     }),
     ("reintroduce-pre-ceremony-lockout", 2, {
-        LOGIN: [("failure_sample := Some checked_ns;\n            let* candidate =",
+        LOGIN: [("failure_sample := Some checked_ns;\n            let* storage =",
                  """failure_sample := Some checked_ns;
             let* () =
               if Failure_tracker.count t.failures ~credential_id ~now_ns:checked_ns >= 5
               then Error Finish_error.Credential_refused else Ok () in
-            let* candidate =""")],
+            let* storage =""")],
     }),
     ("skip-consume-time-recheck", 5, {
         STORE: [("if reference <> candidate || not (valid ()) then Seuil.Not_consumed",
                  "if reference <> candidate then Seuil.Not_consumed")],
     }),
+    ("open-writer-before-token-authentication", 6, {
+        LOGIN: [("let preflight =\n",
+                 """let preflight =
+            ignore (Connection.immediate t.connection (fun () -> Ok ()));
+""")],
+    }),
+    ("skip-preflight-challenge-authentication", 6, {
+        LOGIN: [("""let* () = match Sealed_prelogin.open_challenge t.keyring
+                ~now_ns:(Dependencies.mono_ns ())
+                ~relying_party:t.relying_party ~context:opened_context candidate with
+              | Ok () -> Ok ()
+              | Error _ -> Error (Finish_error.Assertion_refused
+                                   Seuil.Challenge_not_issued) in""",
+                 "let* () = Ok () in")],
+    }),
+    ("skip-preflight-consumed-check", 6, {
+        LOGIN: [("""let* () = match opened_context with
+              | None -> Ok ()
+              | Some opened ->
+                (match Consumed_scope.unused t.connection
+                         ~scope_hash:(Sealed_prelogin.context_hash opened) with
+                | Ok () -> Ok ()
+                | Error _ -> Error Finish_error.Context_refused) in
+            let* candidate =""",
+                 "let* () = Ok () in\n            let* candidate =")],
+    }),
 )
+
+UNUSED_INSIDE = """let* () = match opened_context with
+              | None -> Ok ()
+              | Some opened ->
+                (match Consumed_scope.unused t.connection
+                         ~scope_hash:(Sealed_prelogin.context_hash opened) with
+                | Ok () -> Ok ()
+                | Error _ -> Error Finish_error.Context_refused) in"""
 
 
 def run(tree: Path, args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
@@ -115,6 +149,14 @@ def atomic_insert_contract(store: str, login: str) -> bool:
             and "Consumed_scope.insert t.connection" not in login)
 
 
+def unused_inside_contract(login: str) -> bool:
+    transaction = login.split("let performed = Connection.immediate t.connection (fun () ->", 1)
+    if len(transaction) != 2:
+        return False
+    before_lookup = transaction[1].split("let* found =", 1)[0]
+    return UNUSED_INSIDE in before_lookup
+
+
 def tracker_case(tree: Path, should_pass: bool, label: str) -> None:
     result = run(tree, [str(tree / "_build/default" / TRACKER_TEST)], 30)
     if (result.returncode == 0) != should_pass:
@@ -137,6 +179,8 @@ def main() -> None:
         tracker_case(tree, True, "baseline tracker")
         if not atomic_insert_contract(originals[STORE], originals[LOGIN]):
             raise SystemExit("baseline atomic-insert source contract failed")
+        if not unused_inside_contract(originals[LOGIN]):
+            raise SystemExit("baseline in-transaction unused check missing")
         for index in {item[1] for item in CASES}:
             case(tree, index, True, "baseline")
         for name, index, edits in CASES:
@@ -173,7 +217,20 @@ def main() -> None:
         finally:
             (tree / TRACKER).write_text(originals[TRACKER], encoding="utf-8")
         print("KILLED remove-periodic-failure-sweep")
-    print(f"sealed-login mutation PASS: {len(CASES) + 1} compiled and killed")
+        prefix = "let performed = Connection.immediate t.connection (fun () ->"
+        halves = originals[LOGIN].split(prefix, 1)
+        if len(halves) != 2 or halves[1].count(UNUSED_INSIDE) != 1:
+            raise SystemExit("move-unused-check: expected one in-transaction check")
+        moved = halves[0] + prefix + halves[1].replace(
+            UNUSED_INSIDE, "let* () = Ok () in", 1)
+        (tree / LOGIN).write_text(moved, encoding="utf-8")
+        try:
+            build(tree)
+            case(tree, 7, False, "move-unused-check-outside-transaction")
+        finally:
+            (tree / LOGIN).write_text(originals[LOGIN], encoding="utf-8")
+        print("KILLED move-unused-check-outside-transaction")
+    print(f"sealed-login mutation PASS: {len(CASES) + 2} compiled and killed")
 
 
 if __name__ == "__main__":
