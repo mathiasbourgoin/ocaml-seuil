@@ -140,7 +140,7 @@ let restart_and_standalone () = with_database (fun path key ->
       (match Login.finish_assertion restarted ~credential_id:"credential-1"
          ~assertion:signed with Error _ -> true | Ok _ -> false)))
 
-let flooding_and_failure_limit () = with_database (fun path key ->
+let flooding_and_valid_recovery () = with_database (fun path key ->
   let attacker, _ = Mirage_crypto_ec.P256.Dsa.generate ~g:rng () in
   let login = ok "start" (Login.start ~database:path ~rp_id:"id.example"
       ~origin:"https://id.example") in
@@ -160,7 +160,7 @@ let flooding_and_failure_limit () = with_database (fun path key ->
            ~assertion:forged with
         | Error Login.Finish_error.Credential_refused -> true | _ -> false)
     done;
-    for _ = 1 to 5 do
+    for _ = 1 to 7 do
       Alcotest.(check bool) "known forged signature refuses" true
         (match Login.finish_assertion login ~credential_id:"credential-1"
            ~assertion:forged with
@@ -168,16 +168,11 @@ let flooding_and_failure_limit () = with_database (fun path key ->
                    Seuil.Signature_mismatch) -> true | _ -> false)
     done;
     let genuine = assertion ~key ~challenge ~count:1 in
-    Alcotest.(check bool) "sixth attempt limited for this credential" true
-      (match Login.finish_assertion login ~credential_id:"credential-1"
-         ~assertion:genuine with
-      | Error Login.Finish_error.Credential_refused -> true | _ -> false);
     check_empty path;
-    mono := Int64.add !mono 61_000_000_000L;
-    let fresh = ok "new challenge" (Login.begin_assertion login) in
-    ignore (ok "legitimate login after limit window"
+    ignore (ok "valid signature after seven failures succeeds immediately"
       (Login.finish_assertion login ~credential_id:"credential-1"
-         ~assertion:(assertion ~key ~challenge:fresh ~count:1)))))
+         ~assertion:genuine));
+    Alcotest.(check int) "one session issued" 1 (count path "sessions")))
 
 let migration_and_unique_scope () = with_database (fun path _ ->
   let c = ok "open fixture" (Db.open_ path) in
@@ -283,8 +278,8 @@ let () = Alcotest.run "sealed login" [
   "login", [
     Alcotest.test_case "browser single use" `Quick browser_flow;
     Alcotest.test_case "restart and standalone" `Quick restart_and_standalone;
-    Alcotest.test_case "flooding and credential limit" `Quick
-      flooding_and_failure_limit;
+    Alcotest.test_case "flooding and valid recovery" `Quick
+      flooding_and_valid_recovery;
     Alcotest.test_case "migration and unique scope" `Quick
       migration_and_unique_scope;
     Alcotest.test_case "post-signature rollback" `Quick

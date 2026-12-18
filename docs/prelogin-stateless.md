@@ -204,14 +204,13 @@ completed authenticated logins, never by anonymous starts.
   context issuance. Schema version 19 removes the legacy quota table and its constructor;
   no browser route uses a durable anonymous context.
 - Failed assertions cannot increment a durable per-credential counter without
-  violating the no-write property. The login path uses an in-memory counter
-  only after a registered credential lookup, with a 60-second window and five
-  verification failures per credential. Its memory use is bounded by the
-  registered credentials encountered, not unknown identifiers. Entries are
-  pruned during later failures and all counters reset on restart. A separate
-  ingress admission policy remains necessary. A caller
-  that knows a credential ID may still delay that credential's login; the
-  limit cannot be described as an availability guarantee. Onboarding now
+  violating the no-write property. The login path records invalid signatures
+  only after a registered credential lookup, in an in-memory table bounded by
+  the registered credentials encountered, not unknown identifiers. Entries are
+  pruned during later failures and all counters reset on restart. Earlier
+  failures cannot block a valid assertion, but signature verification cost per
+  request remains unbounded by the store. A separate ingress admission policy
+  remains necessary. Onboarding now
   permits three attempts per invitation. Passkey addition retains 20 recent
   and 256 retained attempts, counted per authenticated session.
 - Unknown, expired, malformed, forged and consumed contexts return the same

@@ -94,10 +94,10 @@ module type S = sig
   (** Verify a genuine signed assertion against the active stored passkey,
       consume its challenge digest, guard its counter, and insert a hash-only session
       in one immediate transaction. Only a committed session is delivered.
-      The stored credential supplies the subject. Five assertion-verification failures for
-      that credential within 60 monotonic seconds block further attempts for
-      that credential until the window ends; unknown credentials create no
-      failure bucket. The counter is in service-instance memory. *)
+      The stored credential supplies the subject. Invalid signatures for known
+      credentials are counted in bounded service-instance memory; unknown IDs
+      create no bucket. Prior failures never block a valid assertion. Signature
+      verification cost per request remains outside this memory bound. *)
 
   val finish_browser_assertion :
     t -> credential_id:string -> assertion:Seuil.assertion ->

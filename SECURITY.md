@@ -33,11 +33,11 @@ version 19 removes the former durable anonymous-context table and shared quota.
 A completed assertion inserts a unique context digest in the same transaction as the credential counter and session; a
 second challenge for that context cannot complete. Pending tokens become
 invalid after a service restart and are not portable across independently
-started instances. Five assertion-verification failures for one registered credential in a
-60-second monotonic window block that credential temporarily; this counter
-is in memory and resets on restart. A caller who knows a credential ID may
-delay that credential's login. These checks do not bound request-processing
-cost or ensure availability under anonymous traffic.
+started instances. Invalid assertions for registered credentials are counted
+in bounded service-instance memory, which resets on restart. Earlier failures
+cannot block a later valid assertion by the holder. Signature verification
+cost per request is not bounded by the store, so these checks do not ensure
+availability under anonymous traffic.
 
 A valid locally audited grant or invitation is required before registration
 state is created. Registration consumes the browser context digest in the same

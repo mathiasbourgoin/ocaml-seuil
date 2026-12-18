@@ -51,11 +51,9 @@ module type S = sig
 end
 
 module Make (Dependencies : DEPENDENCIES) : S = struct
-  type failure_bucket = { since_ns : int64; failures : int }
   type t = { connection : Connection.t; relying_party : Seuil.relying_party;
              keyring : Sealed_prelogin.keyring;
-             failures : (string, failure_bucket) Hashtbl.t;
-             mutable failure_events : int; mutable closed : bool }
+             failures : Failure_tracker.t; mutable closed : bool }
 
   module Start_error = struct
     type t = Configuration_hygiene_rejected | Store_refused | Unavailable
@@ -89,43 +87,6 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
   let max_instant = float_of_int (max_int - 604_800)
   let valid_time now = Float.is_finite now && now >= 0. && now < max_instant
 
-  let failure_window_ns = 60_000_000_000L
-  let max_credential_failures = 5
-  let credential_key credential_id =
-    Digestif.SHA256.(to_raw_string (digest_string credential_id))
-
-  let failure_window_live now since =
-    Int64.unsigned_compare now since >= 0
-    && Int64.unsigned_compare (Int64.sub now since) failure_window_ns < 0
-
-  let failure_allowed t credential_id now_ns =
-    match Hashtbl.find_opt t.failures (credential_key credential_id) with
-    | None -> true
-    | Some bucket ->
-      if Int64.unsigned_compare now_ns bucket.since_ns < 0 then false
-      else if failure_window_live now_ns bucket.since_ns then
-        bucket.failures < max_credential_failures
-      else true
-
-  let record_failure t credential_id now_ns =
-      t.failure_events <- t.failure_events + 1;
-      if t.failure_events mod 128 = 0 then
-        Hashtbl.filter_map_inplace (fun _ bucket ->
-          if failure_window_live now_ns bucket.since_ns
-             || Int64.unsigned_compare now_ns bucket.since_ns < 0
-          then Some bucket else None) t.failures;
-      let key = credential_key credential_id in
-      let bucket = match Hashtbl.find_opt t.failures key with
-        | Some old when failure_window_live now_ns old.since_ns ->
-          { old with failures = min max_credential_failures (old.failures + 1) }
-        | Some old when Int64.unsigned_compare now_ns old.since_ns < 0 ->
-          { old with failures = max_credential_failures }
-        | _ -> { since_ns = now_ns; failures = 1 } in
-      Hashtbl.replace t.failures key bucket
-
-  let clear_failure t credential_id =
-    Hashtbl.remove t.failures (credential_key credential_id)
-
   let start ~database ~rp_id ~origin =
     if not (hygienic rp_id && hygienic origin) then Error Start_error.Configuration_hygiene_rejected
     else
@@ -135,8 +96,7 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
         match Schema.open_for_service database with
         | Ok connection ->
           Ok { connection; relying_party = { Seuil.rp_id; origin; require_user_verification = true };
-               keyring; failures = Hashtbl.create 32;
-               failure_events = 0; closed = false }
+               keyring; failures = Failure_tracker.create (); closed = false }
         | Error (Schema.Absent _ | Schema.Older _ | Schema.Newer _ | Schema.Malformed _) ->
           Error Start_error.Store_refused
         | Error (Schema.Unavailable _) -> Error Start_error.Unavailable
@@ -180,7 +140,7 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
               | Ok (Error _) -> ignore (Connection.close connection); Error Start_error.Unavailable
               | Ok (Ok connection) ->
                   Ok {connection; relying_party={Seuil.rp_id;origin;require_user_verification=true};
-                      keyring;failures=Hashtbl.create 32;failure_events=0;closed=false})
+                      keyring;failures=Failure_tracker.create ();closed=false})
     in
     match !callback_failure with Some primary -> Connection.Foreign_primary.propagate primary | None -> outcome
 
@@ -298,8 +258,6 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
             known_credential := true;
             let checked_ns = Dependencies.mono_ns () in
             failure_sample := Some checked_ns;
-            let* () = if failure_allowed t credential_id checked_ns then Ok ()
-              else Error Finish_error.Credential_refused in
             let* candidate = match candidate with
               | Some raw -> Ok raw
               | None -> Error (Finish_error.Assertion_refused
@@ -363,11 +321,12 @@ module Make (Dependencies : DEPENDENCIES) : S = struct
             | Error _ -> Error Finish_error.Unavailable) in
           match performed with
           | Ok (Ok value) ->
-            (try clear_failure t credential_id with _ -> ());
+            (try Failure_tracker.clear t.failures ~credential_id with _ -> ());
             Ok value
           | Ok (Error (Finish_error.Assertion_refused _ as reason)) ->
             (match !known_credential, !failure_sample with
-            | true, Some sampled -> record_failure t credential_id sampled
+            | true, Some sampled ->
+              Failure_tracker.record t.failures ~credential_id ~now_ns:sampled
             | _ -> ());
             Error reason
           | Ok (Error reason) -> Error reason

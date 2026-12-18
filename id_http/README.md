@@ -13,9 +13,10 @@ context quota and its durable table. Completion requires a valid registered
 credential signature and commits a unique context digest, counter update and session together.
 Several challenges may be issued for one browser context, but only one can
 complete. Pending tokens are invalid after restart and cannot cross
-independent service instances. Five assertion-verification failures for one known credential
-in a 60-second window temporarily block that credential; the in-memory count
-resets on restart and does not guarantee its availability.
+independent service instances. Invalid assertions for known credentials are
+counted in bounded instance memory, which resets on restart. Earlier failures
+cannot block a valid assertion; signature verification cost per request remains
+unbounded by the store.
 
 Enrolment and onboarding page views issue sealed contexts without a database
 write. Valid grants and invitations authorize registration state. An
