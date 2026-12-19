@@ -16,12 +16,12 @@ and an optional OpenSSL based channel cryptography provider.
 | Package | Source | Purpose |
 | --- | --- | --- |
 | `seuil` | repository root | Authentication and authorization library |
-| `seuil-id` | repository root | Local SQLite store and loopback service |
+| `seuil-id` | repository root | SQLite store, loopback browser service, online mutual-TLS service and operator commands |
 | `seuil-conformance` | repository root | Storage adapter test helpers |
 | `seuil-id-test-fixtures` | repository root | Test-only recipient and membership fixtures |
 | `seuil-channel-crypto` | `channel_crypto/` | Optional OpenSSL 3.2+ provider |
 
-The local service is a loopback profile. Deployment, TLS termination, key
+The local browser service is a loopback profile. Deployment, TLS termination, key
 custody, backups and consumer authorization policy belong to its operator.
 Ordinary login starts and assertion begins now issue sealed tokens without a
 database write; a verified completion consumes a unique digest with the
@@ -116,6 +116,9 @@ grant, rollback, [challenge expiry](verification/challenge/README.md) and
 [role-order theorems](verification/roles/README.md). Their documented assumptions
 and checked properties are local to those boundaries; they do not certify
 the whole library.
+
+The [cryptographic inventory and post-quantum threat model](docs/cryptography-inventory.md)
+records the current algorithm boundaries and the limits of any future claim.
 
 The source is available under the [MIT license](LICENSE). The core security
 contract is recorded in [security rules](docs/security-rules.md). For every
