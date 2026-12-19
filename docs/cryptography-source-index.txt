@@ -29,6 +29,7 @@ build	seuil-id.opam	dfe5c2451518d45e7ec6c782387391b2de62f960b0a242e5c27f999351f3
 build	seuil.opam	c43914c7a42d8239fe3c5dec270afd368e7789e36b4d2f038f67f95923223818
 build	storage_conformance/consumer/dune	4bdbf59fb88d6cf2eb8dbe97aa0cf0f343e20f9b3381f5c9877cdc4027c6af3b
 build	storage_conformance/dune	a86ecf14adea087843773dcf60fe49b56aaa3f9c454b9cfa937054478ada92bd
+source	channel_crypto/channel_crypto_stubs.c	capacity = Bool_val(seal) ? n + 16 : (n >= 16 ? n - 16 : 0);
 source	channel_crypto/openssl_engine.c	!OSSL_PARAM_BLD_push_BN(b, OSSL_PKEY_PARAM_PRIV_KEY, n) ||
 source	channel_crypto/openssl_engine.c	!OSSL_PARAM_BLD_push_octet_string(b, OSSL_PKEY_PARAM_PUB_KEY, pub, 65)) {
 source	channel_crypto/openssl_engine.c	#if OPENSSL_VERSION_NUMBER < 0x30200000L
@@ -132,6 +133,7 @@ source	id_client/token_v1.ml	match Ed25519.pub_of_octets encoding with
 source	id_client/token_v1.ml	module Ed25519 = Mirage_crypto_ec.Ed25519
 source	id_client/token_v1.ml	type trusted_key = { kid : string; encoding : string; key : Ed25519.pub; issuer : string }
 source	id_client/token_v1.mli	val max_lifetime_seconds : int
+source	id_client_registry/client_registry_v1.ml	else if Seuil.token_digest_matches_stored_bytes (Seuil.hash_token secret) ~stored_hash:c.digest
 source	id_client_registry/client_registry_v1.mli	SHA256 bytes, never a plaintext client secret. Existing v1 bounds apply. *)
 source	id_http/activation_service.ml	Digestif.SHA256.equal (Digestif.SHA256.of_raw_string a) (Digestif.SHA256.of_raw_string b)
 source	id_http/activation_service.mli	signing_key:Mirage_crypto_ec.Ed25519.priv ->
@@ -222,9 +224,14 @@ source	id_store/content_device_test_fixture/membership_online_fixture.ml	(X509.C
 source	id_store/content_device_test_fixture/membership_online_fixture.ml	(X509.Certificate.decode_pem trusted_ca)
 source	id_store/content_device_test_fixture/membership_online_fixture.ml	(X509.Private_key.decode_pem private_key)
 source	id_store/content_device_test_fixture/recipient_fixture_cli.ml	Digestif.SHA256.(to_raw_string (digest_string public_key));
+source	id_store/device_authority_store.ml	&& Seuil.token_digest_matches_stored_bytes digest ~stored_hash -> (
+source	id_store/enrolment_transaction.ml	&& Seuil.token_digest_matches_stored_bytes presented ~stored_hash
 source	id_store/enrolment_transaction.ml	let generator = Mirage_crypto_rng.create (module Mirage_crypto_rng_unix.Getentropy)
 source	id_store/enrolment_transaction.ml	try Ok (Mirage_crypto_rng.generate ~g:generator 32)
 source	id_store/failure_tracker.ml	Digestif.SHA256.(to_raw_string (digest_string credential_id))
+source	id_store/local_bootstrap.ml	Seuil.token_digest_matches_stored_bytes (Seuil.hash_token secret) ~stored_hash
+source	id_store/local_bootstrap.ml	Seuil.token_digest_matches_stored_bytes (Seuil.hash_token slot.grant) ~stored_hash:grant_hash ->
+source	id_store/local_bootstrap.ml	| Some stored when Seuil.token_digest_matches_stored_bytes (Seuil.hash_token context) ~stored_hash:stored -> Ok ()
 source	id_store/local_passkey_add.ml	&& Digestif.SHA256.equal
 source	id_store/local_passkey_add.ml	(Digestif.SHA256.equal
 source	id_store/local_passkey_add.ml	(Digestif.SHA256.of_raw_string a)
@@ -234,6 +241,9 @@ source	id_store/local_passkey_add.ml	(Digestif.SHA256.of_raw_string session_hash
 source	id_store/local_passkey_add.ml	Mirage_crypto_rng.create (module Mirage_crypto_rng_unix.Getentropy)
 source	id_store/local_passkey_add.ml	try Ok (Mirage_crypto_rng.generate ~g:generator 32)
 source	id_store/local_recovery.mli	from [Mirage_crypto_rng_unix.Getentropy].  Inside one [BEGIN IMMEDIATE]
+source	id_store/local_replacement.ml	&& Seuil.token_digest_matches_stored_bytes (Seuil.hash_token binding) ~stored_hash:bound
+source	id_store/local_replacement.ml	&& Seuil.token_digest_matches_stored_bytes (Seuil.hash_token csrf) ~stored_hash:csrf_hash
+source	id_store/local_replacement.ml	&& Seuil.token_digest_matches_stored_bytes (Seuil.hash_token slot.grant) ~stored_hash:grant
 source	id_store/local_replacement.ml	let generator = Mirage_crypto_rng.create (module Mirage_crypto_rng_unix.Getentropy)
 source	id_store/local_replacement.ml	try Ok (Mirage_crypto_rng.generate ~g:generator 32) with _ -> Error Entropy_unavailable
 source	id_store/onboarding_core.ml	(Mirage_crypto_rng.generate ~g:generator 32))
@@ -243,9 +253,14 @@ source	id_store/prelogin.ml	(Digestif.SHA256.of_raw_string b)
 source	id_store/prelogin.ml	Digestif.SHA256.equal
 source	id_store/recovery_transaction.ml	let generator = Mirage_crypto_rng.create (module Mirage_crypto_rng_unix.Getentropy)
 source	id_store/recovery_transaction.ml	try Ok (hex_encode (Mirage_crypto_rng.generate ~g:generator grant_bytes))
+source	id_store/runner_activation_ledger.ml	if checkpoint_floor<>attempt.online_epoch || not(Seuil.token_digest_matches_stored_bytes attempt.online_digest ~stored_hash:checkpoint_digest)
 source	id_store/runner_activation_ledger.ml	let generator = Mirage_crypto_rng.create (module Mirage_crypto_rng_unix.Getentropy)
+source	id_store/runner_activation_ledger.ml	match rows with [[Some digest]] when Seuil.token_digest_matches_stored_bytes attempt.online_digest ~stored_hash:digest ->Ok()
+source	id_store/runner_activation_ledger.ml	not (Seuil.token_digest_matches_stored_bytes attempt.expected_digest
 source	id_store/runner_activation_ledger.ml	try Ok (Mirage_crypto_rng.generate ~g:generator 16)
 source	id_store/runner_activation_ledger.ml	with Unix.Unix_error _ | Mirage_crypto_rng.Unseeded_generator -> Error Unavailable
+source	id_store/runner_activation_ledger.ml	| [[Some digest]] when Seuil.token_digest_matches_stored_bytes
+source	id_store/runner_activation_ledger.ml	| [[Some state; Some digest]] when Seuil.token_digest_matches_stored_bytes
 source	id_store/runner_host_profile.ml	(Ed25519.pub_to_octets (Ed25519.pub_of_priv signing_key)))
 source	id_store/runner_host_profile.ml	let* signing_key = closed (Ed25519.priv_of_octets seed) in
 source	id_store/runner_host_profile.ml	module Ed25519 = Mirage_crypto_ec.Ed25519
@@ -267,6 +282,7 @@ source	id_store/runner_lane_ledger.ml	Mirage_crypto_rng.create (module Mirage_cr
 source	id_store/runner_lane_ledger.ml	try Ok (Mirage_crypto_rng.generate ~g:generator 16)
 source	id_store/runner_lane_ledger.ml	with Unix.Unix_error _ | Mirage_crypto_rng.Unseeded_generator ->
 source	id_store/runner_registration.ml	&& c.expires_at - c.issued_at <= Token.max_lifetime_seconds && valid_scopes c.scopes
+source	id_store/sealed_challenge_store.ml	if Seuil.token_digest_matches_stored_bytes presented
 source	id_store/sealed_challenge_store.ml	let candidate_digest = Digestif.SHA256.(to_raw_string (digest_string candidate)) in
 source	id_store/sealed_prelogin.ml	Digestif.SHA256.hmac_string ~key (mac_input ~domain ~policy payload)
 source	id_store/sealed_prelogin.ml	Digestif.SHA256.of_raw_string_opt b with
@@ -279,6 +295,7 @@ source	id_store/sealed_prelogin.ml	| Some a, Some b -> Digestif.SHA256.equal a b
 source	id_store/sealed_prelogin.ml	| Some supplied -> Digestif.SHA256.equal expected supplied
 source	id_store/sealed_prelogin.mli	(** An active 32-byte HMAC-SHA256 key and at most one retiring key. *)
 source	id_store/sealed_prelogin.mli	An unknown key still receives a full HMAC and constant-time tag check.
+source	id_store/webauthn.ml	&& Seuil.token_digest_matches_stored_bytes digest ~stored_hash ->
 source	lib/seuil.ml	"ecdsa-sha2-nistp521";
 source	lib/seuil.ml	"ssh-rsa"; "ssh-ed25519"; "ecdsa-sha2-nistp256"; "ecdsa-sha2-nistp384";
 source	lib/seuil.ml	&& token_matches presented (Digestif.SHA256.of_raw_string stored_hash)
@@ -312,6 +329,7 @@ source	lib/seuil.ml	let pbkdf2_hmac_sha256 = "pbkdf2-hmac-sha256"
 source	lib/seuil.ml	let raw = Mirage_crypto_rng.generate ~g:challenge_generator challenge_bytes in
 source	lib/seuil.ml	let required_derived_key_length = Digestif.SHA256.digest_size
 source	lib/seuil.ml	let sha256_raw data = Digestif.SHA256.(to_raw_string (digest_string data))
+source	lib/seuil.ml	let token_digest_matches_stored_bytes presented ~stored_hash =
 source	lib/seuil.ml	let token_matches presented stored = Digestif.SHA256.equal presented stored
 source	lib/seuil.ml	match Mirage_crypto_ec.P256.Dsa.pub_of_octets octets with
 source	lib/seuil.ml	match Mirage_crypto_ec.P256.Dsa.pub_of_octets stored_credential.public_key with
@@ -328,6 +346,7 @@ source	lib/seuil.ml	{!wait_with_timeout} then waits against, so a [ssh-keygen] t
 source	lib/seuil.ml	| Some (Cbor_int algorithm) when algorithm <> cose_es256 -> Cose_unsupported algorithm
 source	lib/seuil.ml	| Some derived -> Digestif.SHA256.equal derived stored
 source	lib/seuil.ml	| Some i -> List.mem (String.sub key 0 i) known_ssh_key_types
+source	lib/seuil.mli	(** [token_digest_matches_stored_bytes presented ~stored_hash] checks a
 source	lib/seuil.mli	The single [ssh-keygen -Y verify] child this call spawns is given
 source	lib/seuil.mli	[Mirage_crypto_ec.P256.Dsa.pub_of_octets] (Law #2 — an established
 source	lib/seuil.mli	[Mirage_crypto_ec.P256.Dsa.verify] (Law #2), over SHA-256 of
@@ -340,6 +359,7 @@ source	lib/seuil.mli	derivation is [kdf]'s PBKDF2-HMAC-SHA256 at [parameters]' i
 source	lib/seuil.mli	entry of [active_public_keys] and [ssh-keygen] itself walks all of them
 source	lib/seuil.mli	missing [ssh-keygen], a non-zero exit, and a signature that validates
 source	lib/seuil.mli	type ([ssh-ed25519], [ssh-rsa], and the other OpenSSH key-type tokens) —
+source	lib/seuil.mli	val token_digest_matches_stored_bytes : token_digest -> stored_hash:string -> bool
 source	lib/seuil.mli	{!val:default_parameters}: 600 000 PBKDF2-HMAC-SHA256 iterations, a
 source	lib/seuil.mli	{b How the tool is reached.} [ssh-keygen] is invoked
 source	mutation/guarantee.ml	added field at all — any [Digestif.SHA256.t] a consumer comes by through
