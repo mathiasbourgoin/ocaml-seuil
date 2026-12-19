@@ -117,6 +117,9 @@ grant, rollback, [challenge expiry](verification/challenge/README.md) and
 and checked properties are local to those boundaries; they do not certify
 the whole library.
 
+The [cryptographic inventory and post-quantum threat model](docs/cryptography-inventory.md)
+records the current algorithm boundaries and the limits of any future claim.
+
 The source is available under the [MIT license](LICENSE). The core security
 contract is recorded in [security rules](docs/security-rules.md). For every
 installed executable, its arguments, profile format and exit behaviour, see
