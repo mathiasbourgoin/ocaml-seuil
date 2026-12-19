@@ -104,6 +104,7 @@ source	channel_crypto/openssl_engine.c	ok = OSSL_HPKE_CTX_set1_authpub(c, peer, 
 source	channel_crypto/openssl_engine.c	p = OSSL_PARAM_BLD_to_param(b);
 source	channel_crypto/openssl_engine.c	static const OSSL_HPKE_SUITE suite = {16, 1, 1};
 source	channel_crypto/openssl_engine.c	static int wrap_key(EVP_PKEY *k, void **out) {
+source	channel_crypto/openssl_engine.c	strcmp(group, "prime256v1") != 0) {
 source	content_device/device_authority.ml	let hash s = Digestif.SHA256.(to_raw_string (digest_string s))
 source	content_device/lifecycle.ml	let sha256 value = Digestif.SHA256.(to_raw_string (digest_string value))
 source	guard/switch_guard.ml	else [ Mirage_crypto_too_old { found; minimum = minimum_mirage_crypto } ]
@@ -137,6 +138,7 @@ source	id_http/activation_service.mli	signing_key:Mirage_crypto_ec.Ed25519.priv 
 source	id_http/checkpoint_client.ml	Digestif.SHA256.equal (Digestif.SHA256.of_raw_string a) (Digestif.SHA256.of_raw_string b)
 source	id_http/checkpoint_wire.ml	Digestif.SHA256.(to_raw_string(digest_string
 source	id_http/checkpoint_wire.ml	let hash domain values = Digestif.SHA256.(to_raw_string(digest_string
+source	id_http/replacement_http.ml	"pubKeyCredParams",`List [`Assoc ["type",`String "public-key";"alg",`Int (-7)]];
 source	id_http/runner_authority.mli	signing_key:Mirage_crypto_ec.Ed25519.priv ->
 source	id_http/runner_online_authority.ml	|Publish->publication_prefix ^ Digestif.SHA256.(to_hex (digest_string resource))
 source	id_http/runner_online_authority.mli	private_key:X509.Private_key.t -> trusted_id_cas:X509.Certificate.t list ->
@@ -191,6 +193,8 @@ source	id_operator/online_operator.ml	phase (fun () -> closed (X509.Private_key.
 source	id_store/browser_request.ml	(Digestif.SHA256.digest_string token)
 source	id_store/browser_request.ml	Digestif.SHA256.equal
 source	id_store/browser_request.ml	let digest = Digestif.SHA256.of_raw_string bytes in
+source	id_store/browser_routes.ml	const credential=await navigator.credentials.create({publicKey:{challenge:decode(options.challenge),rp:{id:options.rp_id,name:'Local ID'},user:{id:new TextEncoder().encode(options.subject),name:options.subject,displayName:options.subject},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{residentKey:'required',requireResidentKey:true,userVerification:'required'},attestation:'none',timeout:60000}});
+source	id_store/browser_routes.ml	pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
 source	id_store/checkpoint_store.ml	(Digestif.SHA256.of_raw_string right)
 source	id_store/checkpoint_store.ml	Digestif.SHA256.(to_raw_string(digest_string("seuil-runner-lane-cold-v2\000" ^
 source	id_store/checkpoint_store.ml	Digestif.SHA256.equal (Digestif.SHA256.of_raw_string left)
@@ -287,16 +291,24 @@ source	lib/seuil.ml	Pbkdf.pbkdf2 ~prf:`SHA256 ~password ~salt ~count:iterations
 source	lib/seuil.ml	[Digestif.SHA256.of_raw_string] is defined on strings of exactly the digest
 source	lib/seuil.ml	[Mirage_crypto_rng.Entropy.bootstrap]: [bootstrap] is documented as a
 source	lib/seuil.ml	[Mirage_crypto_rng_unix.Getentropy] — [getrandom(2)] on Linux,
+source	lib/seuil.ml	^ string_of_int iteration_floor ^ ", and " ^ string_of_int count
 source	lib/seuil.ml	be, and [ssh-keygen] itself reports no match either way. *)
 source	lib/seuil.ml	checked_digest : Digestif.SHA256.t;
 source	lib/seuil.ml	else Some (Digestif.SHA256.of_raw_string raw)
 source	lib/seuil.ml	enough for a real [ssh-keygen -Y verify] against a local allowed-signers
 source	lib/seuil.ml	exercise a real [ssh-keygen -Y verify] invocation rather than a mock. The
 source	lib/seuil.ml	if (try Mirage_crypto_ec.P256.Dsa.verify ~key:public_key (r, s) signed with _ -> false) then Ok ()
+source	lib/seuil.ml	if iterations parameters < iteration_floor then
+source	lib/seuil.ml	if parameters.iterations < iteration_floor then
+source	lib/seuil.ml	iterations = iteration_floor;
 source	lib/seuil.ml	let absent_digest = Digestif.SHA256.digest_string absent_salt
+source	lib/seuil.ml	let cose_es256 = -7
 source	lib/seuil.ml	let hash_token secret = Digestif.SHA256.digest_string secret
+source	lib/seuil.ml	let iteration_floor = 600_000
 source	lib/seuil.ml	let known_ssh_key_types =
 source	lib/seuil.ml	let name = "seuil-ssh-" ^ hex_encode (Mirage_crypto_rng.generate ~g:challenge_generator ssh_temp_dir_name_bytes) in
+source	lib/seuil.ml	let parameters ?(iterations = iteration_floor)
+source	lib/seuil.ml	let pbkdf2_hmac_sha256 = "pbkdf2-hmac-sha256"
 source	lib/seuil.ml	let raw = Mirage_crypto_rng.generate ~g:challenge_generator challenge_bytes in
 source	lib/seuil.ml	let required_derived_key_length = Digestif.SHA256.digest_size
 source	lib/seuil.ml	let sha256_raw data = Digestif.SHA256.(to_raw_string (digest_string data))
@@ -313,6 +325,7 @@ source	lib/seuil.ml	type token_digest = Digestif.SHA256.t
 source	lib/seuil.ml	which is also what keeps this library from ever handing [Pbkdf.pbkdf2] an
 source	lib/seuil.ml	write end, and [ssh-keygen] reading a pipe that still has {e any} writer
 source	lib/seuil.ml	{!wait_with_timeout} then waits against, so a [ssh-keygen] that never
+source	lib/seuil.ml	| Some (Cbor_int algorithm) when algorithm <> cose_es256 -> Cose_unsupported algorithm
 source	lib/seuil.ml	| Some derived -> Digestif.SHA256.equal derived stored
 source	lib/seuil.ml	| Some i -> List.mem (String.sub key 0 i) known_ssh_key_types
 source	lib/seuil.mli	The single [ssh-keygen -Y verify] child this call spawns is given
