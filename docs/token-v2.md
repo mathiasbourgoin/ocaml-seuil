@@ -90,6 +90,10 @@ current time. The format-aware loader's result is a tagged choice:
 requires the `V2` arm; the `V1` arm returns the typed configuration error
 `V2_key_set_required` before any token or clock is examined. It does not
 create a verifier with a v1 set and there is no token dispatch for one.
+`Key_set_v2.t` is a committed-set handle; an uncommitted
+`Key_set_v2.candidate` cannot be passed to this constructor. Stage 2a's
+conformance tests use a non-installed internal fixture until stage 2b
+implements the durable constructor.
 Existing v1-only consumers continue to use unchanged
 `Key_set_v1.verify_token`; they do not opt into the new policy settings.
 Explicit migration, when configured, uses v1 token text under a loaded
@@ -308,6 +312,9 @@ Neither the token nor its size can request a larger accepted bound.
 
 This document adds no provider or implementation. The v2 key-set loader must
 reject reserved and unknown algorithm IDs *as a whole* before token
-verification is possible. The online observation transport currently cannot
-carry the anticipated Ed25519 + ML-DSA-65 token; see the size report. The
-v1 verifier remains independent and unchanged.
+verification is possible. The current online observation transport cannot
+carry the anticipated Ed25519 + ML-DSA-65 token. The specified 8,192-byte
+version-2 request body can hold its modeled 7,078-byte request once that
+provider exists; its server-side token bound comes from the loaded signer
+set. The current v1 transport and verifier remain independent and unchanged;
+see the [size report](token-v2-sizes.md#transport-conclusion).

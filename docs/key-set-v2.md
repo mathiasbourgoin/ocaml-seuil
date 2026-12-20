@@ -67,7 +67,7 @@ record with `O_CREAT | O_EXCL | O_NOFOLLOW` at mode 0600, fsyncs the file and
 directory, and refuses an existing path; it does not rename over an
 existing file. The bootstrap process must run as the service account, not
 root, so the resulting file has the required owner. The implementation
-stage for the loader includes that bootstrap operation so initial
+stage 2b includes that bootstrap operation so initial
 provisioning does not require hand-encoded bytes. Negative tests must
 inject write failures before and after rename, then check that all further
 verification returns `Unavailable_state`; a mutant that omits context
@@ -78,6 +78,13 @@ Preparation checks the durable state, opens and validates the candidate
 signer file, and returns a candidate set plus proposed state without writing
 or publishing either. The caller then checks its policy on that candidate.
 Only after policy succeeds may commit write the state and publish the set.
+A prepared `Key_set_v2.candidate` and a committed `Key_set_v2.t` are distinct
+abstract types. Only the durable commit path constructs `t` through the
+public API; the production `Token_v2.configure` accepts `t`, never a
+candidate. Stage 2a exercises token verification through a non-installed
+internal test fixture until stage 2b
+implements commit. A compile-fail fixture in 2b rejects a candidate passed
+to the production verifier constructor.
 A rejected policy leaves both the previous state and set unchanged. This
 order also applies on reload; an implementation must not call a committing
 loader and validate strict policy afterward. The format-aware reloader
@@ -140,24 +147,29 @@ authority for v2 token verification. The online production path is
 `id_store/runner_activation_ledger.ml`; the online ID context calls the
 ledger's `configure_verifier_before` and `verify_live_before` directly.
 The ledger currently passes `Token_v1.trusted_key list` to
-`Token_v1.verify`. The loader/verifier implementation stage must connect
-that entire path to the v2 set and the persisted-state codec. The opt-in
+`Token_v1.verify`. Stage 2a implements the client loader and verifier;
+stage 2b adds durable state; stage 2c connects that online path to both.
+The opt-in
 `live-id` operator profile uses `v: 2` with
 `token_signer_set_path` and `token_signer_state_path` instead of
 `token_public_keys`; it also has nullable
 `migration_accept_v1_until` (integer deadline) and
 `strict_required_algorithms` (an ordered pair of algorithm names).
-Stage 2 requires the strict field to be null; stage 3 permits only the
+Stage 2c requires the strict field to be null; stage 3 permits only the
 explicit pair `["ed25519", "ed25519"]`. Both fields are in the closed v2
 profile schema, with null meaning off. A v2 profile containing raw token
 keys is a configuration error. The existing `v: 1` schema is unchanged.
 The ledger
 must keep its live database checks after v2 cryptographic verification.
 A production-path test must exercise a two-Ed25519 v2 token through the
-online observation entry point and the live-state check. That stage also
-needs a version-2 online request wire:
-the existing version-1 request stays v1-only, while version 2 admits a
-2,021-character token and keeps the 4,096-byte body limit. A standalone
+online observation entry point and the live-state check. Stage 2c also
+needs a version-2 online request wire: the existing version-1 request
+stays v1-only, while version 2 accepts an 8,192-byte request body and a
+token-text bound derived from the loaded signer set. That bound is 2,021
+characters for a dual-Ed25519 set and 6,347 for an enabled Ed25519 +
+ML-DSA-65 signer. The latter token's modeled 7,078-byte request fits the
+v2 body cap; the reserved algorithm remains unimplemented. The online
+response body and header limits stay at 4,096 bytes. A standalone
 `id_client` loader test is insufficient. The ledger gains distinct tagged
 v1-raw-key and v2-signer-set verification contexts; v2 configuration may
 only construct the latter. In stage 3, the ledger retains `two_verified`
@@ -165,12 +177,22 @@ in a strict verified principal while deriving claims for live database
 checks, so a downstream consumer cannot mistake bare claims for the typed
 two-signature evidence. The separately exported
 `id_http/runner_authority.ml` / `activation_service.ml` entry is not called
-by `runner_online_id`; its raw-key API stays explicitly v1-only in this
-stage and must refuse v2 tokens. It would need a separate explicit v2
+by `runner_online_id`; its raw-key API stays explicitly v1-only in stage
+2c and must refuse v2 tokens. It would need a separate explicit v2
 variant before a consumer could use it for v2.
 
+Stage 2c refuses v2 profile startup with the typed configuration error
+`Signer_set_not_transportable` if the committed set's
+`MAX_TOKEN_CHARS_FOR_SET + 731` exceeds 8,192 bytes: 731 is the modeled
+maximum non-token JSON overhead under the field grammar. The wire decoder
+checks the version, body cap, JSON grammar and nonempty printable token
+field, then the v2 verifier checks the set-derived token limit. A token
+over that limit returns `Token_too_large` and an ordinary online refusal,
+not an unknown transport outcome. The sender has no trusted set and applies
+only its explicitly configured wire version and whole-body cap.
+
 The runner sender must explicitly configure online request version 2 in
-`runner_online_authority.ml`; stage 2 updates its `runner_online_client.ml`
+`runner_online_authority.ml`; stage 2c updates its `runner_online_client.ml`
 and `runner_online_wire.ml` path to encode it. A version-1 request carries
 only `v1.` tokens to a v1 service. A v2 service accepts only version-2
 requests; those carry `v2.` tokens, or `v1.` tokens only while its explicit
@@ -183,7 +205,7 @@ response schema has no token text and remains version 1 for both request
 versions.
 
 Production refresh uses a controlled restart of each online verifier after
-a signer-file update, rather than a token-triggered reload. Stage 2 must
+a signer-file update, rather than a token-triggered reload. Stage 2c must
 emit the loaded issuer, generation and digest as a fixed startup status
 event, with no token text, and expose them through a read-only in-process
 accessor for its tests. The operator confirms the status event from each

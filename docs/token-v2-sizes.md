@@ -73,41 +73,79 @@ base64url digests, operation and budget fields. A calculation with both
 names filled with 128 double quotes (requiring JSON escaping) gives 2,752
 bytes for a 2,021-character dual-Ed token and 7,078 bytes for a
 6,347-character Ed+ML-DSA token. This is a conservative modeled JSON size,
-not a network test. The second exceeds the 4,096-byte body limit. An
-explicitly versioned, bounded online wire change is a possible remedy;
-compression or dropping a signature is not.
+not a network test. The second exceeds the current 4,096-byte body limit.
+With the repository's compact JSON encoder and the same field grammar,
+the maximum non-token overhead is 731 bytes in all three cases. A
+version-2 request body cap of 8,192 bytes therefore leaves 1,114 bytes
+above the modeled Ed25519 + ML-DSA-65 request
+and a worst-case transport allowance of `8192 - 731 = 7461` token
+characters. Compression or dropping a signature is not part of this design.
 
-| Token profile | Characters | Current online token field (1,935 chars) | Current online JSON body (4,096 bytes) | Loopback request body (16,384 bytes) | Loopback issue response |
-|---|---:|---|---|---|---|
-| Ed25519 | 1,935 | length fits; v1 verifier rejects v2 | modeled body 2,666 bytes fits | not this token's issue path | writer has no token-specific cap |
-| Ed25519 + Ed25519 | 2,021 | exceeds | modeled body 2,752 bytes fits | not this token's issue path | writer has no token-specific cap |
-| Ed25519 + ML-DSA-65 | 6,347 | exceeds | modeled body 7,078 bytes exceeds | not this token's issue path | writer has no token-specific cap |
+| Token profile | Characters | Current v1 online token field (1,935 chars) | Current v1 JSON body (4,096 bytes) | Planned v2 JSON request body (8,192 bytes) | Loopback request body (16,384 bytes) | Loopback issue response |
+|---|---:|---|---|---|---|---|
+| Ed25519 | 1,935 | length fits; v1 verifier rejects v2 | modeled body 2,666 bytes fits | modeled body 2,666 bytes fits | not this token's issue path | writer has no token-specific cap |
+| Ed25519 + Ed25519 | 2,021 | exceeds | modeled body 2,752 bytes fits | modeled body 2,752 bytes fits | not this token's issue path | writer has no token-specific cap |
+| Ed25519 + ML-DSA-65 | 6,347 | exceeds | modeled body 7,078 bytes exceeds | modeled body 7,078 bytes fits | not this token's issue path | writer has no token-specific cap |
 
-The online bounded readers accept at most the same 4,096-byte body; the
-4,097th byte is used to detect overflow. A token in this route is in the
-body, so the 4,096-byte header and fixed request-line bounds do not constrain
-its token text directly. None of these repository bounds establishes what an
-external proxy or browser will accept.
+The current online bounded readers accept at most a 4,096-byte body; the
+4,097th byte detects overflow. Stage 2c raises the shared request reader
+and `runner_online_service.ml`'s `canonical_length` ceiling to 8,192,
+with byte 8,193 as the overflow probe. After reading, the service refuses
+a version-1 request body above 4,096 bytes. The online response and
+4,096-byte header bounds remain as they are. A token in this route is
+in the request body, so the header and fixed request-line bounds do not
+constrain its text directly. None of these repository bounds establishes
+what an external proxy or browser will accept.
 
 ## Implementation stages
 
-Stage 1 is these three documents; stage 2 is the
-Ed25519-only key-set loader and token verifier, durable state, vectors and
-online verifier integration; stage 3 is strict policy with type-level
-two-signature evidence; stage 4 is opt-in issuance; stage 5 is security and
-release documentation. Each implementation stage has its own pull request.
+Stage 1 is these three documents. The former stage 2 is three ordered,
+independently green pull requests:
 
-For stage 2, the opt-in v2 production profile must load the trusted signer
-file and durable format/generation state, pass that set to the online ledger,
-and use a version-2 request wire whose token-text bound admits 2,021
-characters; the version-1 request remains v1-only.
-The 4,096-byte total body bound still fits the modeled 2,752-byte dual-Ed
-request. A test must drive that token through the online entry point and
-the ledger's live-state checks. The existing raw-key v1 profile remains
-v1-only. Stage 4 adds v2 issuance with private signing keys matched to the
-same signer file. A later algorithm provider needs a separate wire version
-or bound change to carry the 7,078-byte modeled Ed25519 + ML-DSA-65 request;
-this specification does not raise the current body limit.
+| Stage | Scope and acceptance boundary |
+|---|---|
+| 2a — client formats | `id_client/key_set_v2.ml(i)` and `token_v2.ml(i)`, bounded root-trusted file reader, pure generation/digest/format checks against caller-supplied state, Ed25519-only verification, explicit v1-token migration, conformance vectors and killed mutants. It returns an abstract validated candidate and proposed state; it does not persist or publish them. A non-installed test fixture exercises verification. No service or online-wire change. |
+| 2b — durable state | Versioned state codec, service-owned atomic writer, lifetime lock, exclusive bootstrap, explicit offline format return, and format-aware reloader with prepare → policy validation → commit. It introduces an abstract committed-set value required by the production verifier constructor; a candidate alone cannot construct one. Failure-injection and rollback tests include `Unavailable_state` and a compile-fail candidate-to-verifier case. No online profile, transport or ledger change. |
+| 2c — online integration | Opt-in v2 profile, tagged v1/v2 ledger contexts, explicit version-2 request sender and server, a controlled verifier restart and generation/digest status event, and a dual-Ed25519 observation test that still checks live database state. Mismatched wire versions refuse without fallback; deployment switches sender and server together or runs separate endpoints during cutover. No issuer change. |
+
+Stage 3 adds strict algorithm policy and type-level two-signature evidence;
+stage 4 adds opt-in issuance; stage 5 adds security and release documentation.
+Each stage has its own pull request. Stage 2c is the first production path
+that accepts v2 tokens; 2a and 2b alone make no such claim.
+
+The version-2 request wire in 2c has an 8,192-byte total body cap. The
+service holds a maximum of 8,193 bytes while reading a request, then
+applies the accepted 4,096-byte cap to a version-1 body and the 8,192-byte
+cap to a version-2 body. A version-1 response and the 4,096-byte header
+bound do not change. The wire decoder checks body size, JSON grammar,
+request version and a nonempty printable token field, but does not reject
+by the loaded set's token length. The v2 verifier checks
+`MAX_TOKEN_CHARS_FOR_SET`, derived
+from that trusted set, and returns `Token_too_large` at step 7; the online
+ledger maps it to an ordinary refusal, not an unknown transport outcome.
+The sender has no trusted signer set and enforces the version-2 body cap
+and JSON grammar, never a length selected by the token. With today's
+Ed25519 signers the set-derived bound is 1,935 or 2,021 characters. With
+an enabled Ed25519 + ML-DSA-65 signer it would be 6,347,
+whose modeled 7,078-byte request fits the same version-2 wire. Enabling
+that algorithm still requires a reviewed provider and integration; this
+document does not make it available. The v2 online profile refuses to start
+with `Signer_set_not_transportable` when
+`MAX_TOKEN_CHARS_FOR_SET + 731 > 8192`, so every allowed token fits the
+repository's compact encoder even with maximally escaped other fields.
+A dual ML-DSA-65 signer or any SLH-DSA signer would fail that test; those
+IDs are currently refused by the
+loader anyway. This transport promise is for Ed25519 + ML-DSA-65, not the
+45,114-character format ceiling.
+
+An over-cap body is rejected by the wire before token verification and has
+no typed token denial. A token inside the body cap but above the loaded
+set's bound reaches `Token_too_large` and an ordinary refusal. The
+version-1 request stays v1-only. Version 2 must update the request
+encoder, decoder, service reader and client writer together. A stage-2c
+test must drive a dual-Ed token through the online entry point and ledger
+live-state checks. Stage 4
+matches issuer private signing keys to the same signer file.
 
 ## Verification cost
 
@@ -174,7 +212,8 @@ No v2 token is accepted end-to-end by the current online observation path:
 it calls the v1 verifier. A single-Ed25519 v2 token can fit its text and JSON
 bounds once that path is versioned; a dual-Ed25519 token fits the JSON body
 but requires a higher token-text bound. The anticipated Ed25519 + ML-DSA-65
-token exceeds both the current text bound and 4,096-byte JSON body cap. A
-versioned, bounded online wire change is a viable remedy. Neither the
-loopback issue response nor an external intermediary has a demonstrated
-6,347-character acceptance bound today.
+token exceeds both the current text bound and 4,096-byte JSON body cap;
+the specified 8,192-byte version-2 request holds its modeled 7,078-byte
+body without a version-3 redesign for that target. The loopback issue
+response has no token-specific cap here, but no external intermediary has
+a demonstrated 6,347-character acceptance bound today.
