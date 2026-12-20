@@ -20,17 +20,69 @@ For each issuer, the verifier must durably retain the highest successfully
 loaded generation, the 32-byte digest at that generation, **and the format
 marker** (`v1` or `v2`). The logical persisted record is
 `(issuer, format, generation, raw_sha256_digest)`. On a successful new load,
-the whole record and the loaded set become one atomic state transition. A
+the new set becomes visible only after the new state is durable; a
 restart must restore this state before reading a key set. This repository's
 v1 API currently exposes triples through `persisted_entries` and
 `restore_persisted`, but provides no on-disk serializer or consumer-owned
-state file; the v2 implementation must add a versioned state interface
-without changing either v1 function. The consumer must persist the state
-atomically and protect it against rollback. The `none` row is an explicit
-operator-provisioned initial state, never inferred from an absent state file.
-An absent or unreadable state file is a startup error even on first run; the
-operator must initialize the state before loading keys. A memory-only record cannot
-establish downgrade protection across a restart.
+state file; the v2 implementation must add a versioned state codec and a
+restricted, atomic state-file writer without changing either v1 function.
+The production consumer must use that codec and writer, not invent its own
+serialization or keep only a memory record. One service process owns one
+state path for an issuer and holds an exclusive lock on a stable, service-owned
+mode-0600 lock file in the same private directory for its entire lifetime;
+another process cannot start with that state path. Reloads within that
+process are serialized. Unlike the root-owned **signer
+file**, the state file and its parent directory are owned by the verifier's
+service account: the service must update them. The file has mode 0600 and
+the parent directory mode 0700; all ancestors are root- or service-owned,
+contain no symlink and are not writable by group or others. The
+writer creates a mode-0600 temporary file in that directory, writes and
+fsyncs it, atomically renames it over the previous state, then fsyncs the
+directory before publishing the new set in memory. Loading verifies owner,
+mode and path before decoding. The `none` row is an explicit, one-time
+operator bootstrap record for the configured issuer, never inferred from
+an absent file. The
+bootstrap operation must refuse to overwrite an existing state file; an
+absent or unreadable state file is a startup error even on first run. A
+memory-only record cannot establish downgrade protection across a restart.
+This guards against an accidental rollback of the signer file alone and
+against another unprivileged account replacing the state. It cannot stop
+the service account or a privileged administrator from rolling back both
+files. Recovery from that event requires an explicit offline procedure;
+this format makes no stronger anti-rollback claim.
+
+State failures are separate from key-set denials: missing or unreadable state
+is `Unreadable_state`, failed owner, mode or path validation is
+`Untrusted_state`, malformed or wrong-issuer state is `Invalid_state`, and a
+failed durable write is `State_write_failed`. The first three are checked
+before opening the signer file. A write failure occurs only after all file
+and policy checks pass; it never publishes the new in-memory set and always
+marks the verifier context unavailable, even if rename had not yet run.
+All subsequent verification under that context returns
+`Unavailable_state` before any token check, until the service is restarted
+and reconciles the file with the durable state. The durable state may have
+changed if failure occurred after rename; no rollback of the write is
+assumed. The operator bootstrap uses the same codec, but creates the `none`
+record with `O_CREAT | O_EXCL | O_NOFOLLOW` at mode 0600, fsyncs the file and
+directory, and refuses an existing path; it does not rename over an
+existing file. The bootstrap process must run as the service account, not
+root, so the resulting file has the required owner. The implementation
+stage for the loader includes that bootstrap operation so initial
+provisioning does not require hand-encoded bytes. Negative tests must
+inject write failures before and after rename, then check that all further
+verification returns `Unavailable_state`; a mutant that omits context
+invalidation must be killed.
+
+Loading is split into **prepare** and **commit** under the process-held lock.
+Preparation checks the durable state, opens and validates the candidate
+signer file, and returns a candidate set plus proposed state without writing
+or publishing either. The caller then checks its policy on that candidate.
+Only after policy succeeds may commit write the state and publish the set.
+A rejected policy leaves both the previous state and set unchanged. This
+order also applies on reload; an implementation must not call a committing
+loader and validate strict policy afterward. The format-aware reloader
+exposes a typed policy failure separately from `load_error` (see
+[token v2](token-v2.md#verification-order-and-denials)).
 
 A v2 file following a v1 file must have a *strictly greater* generation. Once
 v2 has loaded for an issuer, a v1 file for that issuer is refused with
@@ -79,9 +131,87 @@ No v1 file is reloaded to verify a v1 token during the explicit token
 migration window: that window uses single-component Ed25519 keys already in
 the v2 file. A consumer that continues to call `Key_set_v1.load` or the
 current v1 `Reloader` directly is outside this new format-aware guard.
-Current production runner verification takes raw Ed25519 keys from its
-profile rather than a key-set file, so the guard does not protect that path
-until the issuer and verifier are integrated with v2 in a later step.
+
+## Production integration decision
+
+The v2 signer file, not raw public keys in a JSON profile, is the sole
+authority for v2 token verification. The online production path is
+`id_operator/online_operator.ml` → `id_http/runner_online_id.ml` →
+`id_store/runner_activation_ledger.ml`; the online ID context calls the
+ledger's `configure_verifier_before` and `verify_live_before` directly.
+The ledger currently passes `Token_v1.trusted_key list` to
+`Token_v1.verify`. The loader/verifier implementation stage must connect
+that entire path to the v2 set and the persisted-state codec. The opt-in
+`live-id` operator profile uses `v: 2` with
+`token_signer_set_path` and `token_signer_state_path` instead of
+`token_public_keys`; it also has nullable
+`migration_accept_v1_until` (integer deadline) and
+`strict_required_algorithms` (an ordered pair of algorithm names).
+Stage 2 requires the strict field to be null; stage 3 permits only the
+explicit pair `["ed25519", "ed25519"]`. Both fields are in the closed v2
+profile schema, with null meaning off. A v2 profile containing raw token
+keys is a configuration error. The existing `v: 1` schema is unchanged.
+The ledger
+must keep its live database checks after v2 cryptographic verification.
+A production-path test must exercise a two-Ed25519 v2 token through the
+online observation entry point and the live-state check. That stage also
+needs a version-2 online request wire:
+the existing version-1 request stays v1-only, while version 2 admits a
+2,021-character token and keeps the 4,096-byte body limit. A standalone
+`id_client` loader test is insufficient. The ledger gains distinct tagged
+v1-raw-key and v2-signer-set verification contexts; v2 configuration may
+only construct the latter. In stage 3, the ledger retains `two_verified`
+in a strict verified principal while deriving claims for live database
+checks, so a downstream consumer cannot mistake bare claims for the typed
+two-signature evidence. The separately exported
+`id_http/runner_authority.ml` / `activation_service.ml` entry is not called
+by `runner_online_id`; its raw-key API stays explicitly v1-only in this
+stage and must refuse v2 tokens. It would need a separate explicit v2
+variant before a consumer could use it for v2.
+
+The runner sender must explicitly configure online request version 2 in
+`runner_online_authority.ml`; stage 2 updates its `runner_online_client.ml`
+and `runner_online_wire.ml` path to encode it. A version-1 request carries
+only `v1.` tokens to a v1 service. A v2 service accepts only version-2
+requests; those carry `v2.` tokens, or `v1.` tokens only while its explicit
+migration setting permits them. The token prefix never selects the sender's
+wire version or the server's verification policy. The wire request value
+must retain its configured version through decode, encode and request-digest
+calculation; the current request record has no such field, and re-encoding
+a version-2 request as version 1 would break the observation binding. The
+response schema has no token text and remains version 1 for both request
+versions.
+
+Production refresh uses a controlled restart of each online verifier after
+a signer-file update, rather than a token-triggered reload. Stage 2 must
+emit the loaded issuer, generation and digest as a fixed startup status
+event, with no token text, and expose them through a read-only in-process
+accessor for its tests. The operator confirms the status event from each
+running instance before switching issuance; an unknown `sid` does not
+trigger reload on this path.
+
+The existing v1 operator profile and its raw keys remain v1-only. The v2
+profile is explicit and off by default; neither its path nor the token can
+activate v2 by inference. `Format_downgrade` protects the format-aware
+key-set loader, not a deliberate operator profile change back to the
+independent v1 raw-key path. Such a profile change is outside that claim
+and requires an explicit deployment decision; v2 mode never falls back to
+it on load failure. The service-account owner can also point a v2 profile
+at a freshly bootstrapped state path, resetting the floor; this is within
+the stated service-account compromise limit. An offline return to v1 uses
+a typed operator operation run as the service account from the same state
+codec to change only the format marker while preserving generation and
+digest, not a hand-edited
+file. The issuer integration stage adds v2 issuance:
+`id_store/runner_host_profile.ml` accepts a separate profile variant with
+`token_format: "v2"`, an installed copy of the same signer-set generation,
+its own durable state path, and one or two
+protected private-key **paths** for the selected `current` signer. No
+private seed is embedded in the JSON profile. The issuer must
+derive public keys from its private seeds and match the configured `current`
+signer's ordered components before issuing; any mismatch refuses startup.
+No private seed belongs in the signer file. The browser issue route keeps
+the v1 profile as default until the operator explicitly selects v2.
 
 ## Algorithm registry
 
@@ -180,8 +310,13 @@ The two components may use the same algorithm in production, including two
 Ed25519 keys, but their `(algorithm_id, public_key)` byte pairs must differ.
 This permits a real two-signature path with today's provider; it does not
 make two Ed25519 signatures resistant to quantum attacks. A repeated pair
-is `Duplicate_component`. Reversed component order changes `sid` and the
-required signature order.
+within one signer is `Duplicate_component`. A pair may appear in **only one
+signer record in the entire file**; reuse across records is
+`Key_reused_across_signers`. This includes current, next and retiring
+records. A rotation from one to two signatures therefore installs new keys
+for both components of the new signer before switching issuance, rather than
+reusing the old single-signature key. Reversed component order changes `sid`
+and the required signature order.
 
 The `sid` stored at the front of a record is recomputed as the first 16 bytes
 of:
@@ -204,7 +339,7 @@ only from the trusted file, after file authority and size checks.
 
 ## Loading order and denials
 
-The format-aware loader receives the configured issuer, the root-trusted opened file, issuer's
+The format-aware loader receives the configured issuer, the candidate opened file, issuer's
 persisted state and `now`. It stops at the first failure. Within `signers`,
 it processes records and components in wire order. A successful load updates
 persisted state only after every check passes.
@@ -216,7 +351,7 @@ step 8, and end of file or a *later known tag* in place of the expected one
 step 9 (`Missing_claim`). It never decodes that later field or a signer
 record first. For the expected tag, it runs steps 10–13 on length and value.
 Immediately after decoding `iss`, it runs step 14, before reading
-`generation`. Inside `signers`, it runs R1–R16 in wire order, checking R16
+`generation`. Inside `signers`, it runs R1–R16 in wire order, checking R17
 before attempting any ninth record. After that field, any further bytes
 are step 15 (`Trailing_bytes`) without decoding another tag. Steps 16–19
 follow. This specifies the first denial even when multiple faults coexist.
@@ -240,7 +375,9 @@ A v1-prefix file follows the dispatch table above instead.
 | 14 | decoded `iss` differs from the configured issuer | `Wrong_issuer` |
 
 For each v2 signer record, read in wire order, apply these checks. Component
-steps R4–R10 run for each component in order. A truncated part is refused
+steps R4–R10 run for each component in order. After the record's `sid` and
+order checks, R16 compares each component pair, in record order, against
+all earlier complete records. A truncated part is refused
 when that part is reached; no substring operation may raise.
 
 | Step | Failure | Denial |
@@ -260,7 +397,8 @@ when that part is reached; no substring operation may raise.
 | R13 | recomputed `sid` differs from the record | `Sid_mismatch` |
 | R14 | `sid` equals the previous record's `sid` | `Duplicate_signer` |
 | R15 | `sid` is below the previous record's `sid` | `Out_of_order_signer` |
-| R16 | bytes remain inside `signers` after eight records | `Too_many_signers` |
+| R16 | a component pair occurs in any earlier signer record | `Key_reused_across_signers` |
+| R17 | bytes remain inside `signers` after eight records | `Too_many_signers` |
 
 The loader does not parse a ninth record. After the
 last record it applies:
@@ -288,9 +426,23 @@ type denial =
   | Truncated_public_key | Noncanonical_public_key | Small_order_public_key
   | Invalid_public_key | Duplicate_component | Missing_signer_status
   | Unknown_signer_status | Sid_mismatch | Duplicate_signer
-  | Out_of_order_signer | Too_many_signers | Trailing_bytes | Missing_claim
+  | Out_of_order_signer | Key_reused_across_signers | Too_many_signers
+  | Trailing_bytes | Missing_claim
   | Invalid_signer_statuses | Generation_rollback | Generation_reused
   | Key_set_expired | V1_key_set_denial of Key_set_v1.denial
+```
+
+State and file-opening failures live outside this table, in the loader's
+typed outer result:
+
+```ocaml
+type state_error =
+  | Unreadable_state | Untrusted_state | Invalid_state
+  | State_write_failed
+type load_error =
+  | State of state_error
+  | Open of Key_set_v1.open_error
+  | Denied of denial
 ```
 
 A file naming a reserved algorithm is refused as a whole; an earlier

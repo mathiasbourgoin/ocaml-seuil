@@ -54,12 +54,12 @@ v1 loader accepts at most 689. The proposed v2 loader needs its own
 host-profile limits below apply to different provisioning formats, so they
 do not bound a v2 key-set file.
 
-## Repository path and limits (step 0 inventory)
+## Repository path and limits (inventory)
 
 | Path | Source evidence and bound | Consequence |
 |---|---|---|
-| Issuance | `id_store/runner_issuance.ml:72-77` signs v1 in memory; `:153-175` verifies its result, writes credential and audit rows and returns token text. `id_store/browser_routes.ml:856-884` returns it as JSON from `/runner/issue`. | This repository **does issue** tokens; step 4 needs a configured v2 issuer. The browser response body carries the token; the token is not installed as a cookie by this route. |
-| Local verification | `id_client/token_v1.ml` verifies; `id_client/key_set_v1.ml:257-261` verifies under a loaded set; `id_client/reloader.ml:90-96` may reload once on unknown kid. `id_store/runner_activation_ledger.ml:77-89,96-117,199-209` calls `Token.verify` and checks issuer plus live database state. `id_store/runner_issuance.ml:158-160` self-verifies. `id_http/runner_online_id.ml:65-84` passes the received token to the ledger through `id_http/activation_service.ml:33-34,122-132`. | V2 must retain issuer, audience, expiry and live-state checks at every caller. `Reloader` does not replace the ledger's live check. |
+| Issuance | `id_store/runner_issuance.ml:72-77` signs v1 in memory; `:153-175` verifies its result, writes credential and audit rows and returns token text. `id_store/browser_routes.ml:856-884` returns it as JSON from `/runner/issue`. | This repository **does issue** tokens; stage 4 needs a configured v2 issuer. The browser response body carries the token; the token is not installed as a cookie by this route. |
+| Local verification | `id_client/token_v1.ml` verifies; `id_client/key_set_v1.ml:257-261` verifies under a loaded set; `id_client/reloader.ml:90-96` may reload once on unknown kid. `id_store/runner_activation_ledger.ml:77-89,96-117,199-209` calls `Token.verify` and checks issuer plus live database state. `id_store/runner_issuance.ml:158-160` self-verifies. `id_http/runner_online_id.ml:41-43,70-74` calls the ledger directly. `id_http/activation_service.ml` is a separate raw-key entry exposed by `runner_authority.ml`. | V2 must retain issuer, audience, expiry and live-state checks at every caller. `Reloader` does not replace the ledger's live check. The separate authority entry stays v1-only until an explicit v2 variant is designed. |
 | Online carriage | `id_http/runner_online_wire.ml:50-66` puts token text in JSON, checks `Token_v1.max_token_chars` (1,935) and caps the **entire** body at 4,096 bytes (`:32-33`). `id_http/runner_online_service.ml:1-46` also caps request and response body at 4,096 bytes, reads at most 4,096 header bytes and requires a fixed request line; `id_http/runner_online_client.ml:43-55` sends it. `id_http/runner_online_id.ml:138` and `id_http/runner_online_client.ml:29` each use a 4,097-byte bounded reader. `id_http/runner_online_authority.ml` holds the token in memory. | Ed25519 dual can fit after an explicit v2 wire change; Ed25519 + ML-DSA-65 cannot fit the current body cap even alone (6,347 token characters). The 4,096-byte header bound is separate: this token is in the body, not an Authorization header. |
 | Loopback HTTP | `id_http/browser_http.ml:73-85` caps request body at 16,384 bytes; `:149-153` sets a 32,768-byte parser buffer, 65,536-byte framing drain and 32 requests/connection; `:188-202` checks Content-Length. The response writer at `:155-173` has no token-specific body cap. `id_store/browser_routes.ml:889-894` also caps body at 16,384 bytes and header count at 32. `id_http/bootstrap_http.ml:98-120` has a 16,384-byte request body limit on its private socket. A test-fixtures consumer at `id_store/content_device_test_fixture/membership_online_fixture.ml:846-869` reads the issue response with a 32,768-byte bound. | The issued token is a **response** from `/runner/issue`, so these request-body caps do not prove a response or intermediary will accept it. The test-fixtures reader can fit 6,347 token characters within its total response bound, but not the 45,114-character format ceiling; it does not establish a production client or proxy bound. No in-repository cookie carrying this access token was found. |
 | Storage and logs | `id_store/runner_issuance.ml:162-174` stores hashed `jti`/`sid`, timestamps, scopes and fixed audit event, not token text; `id_store/schema.ml:255-270` makes the hashes 32-byte BLOBs. `id_http/seuil_id_loopback.ml:1-3,40-46` emits fixed event categories. No token-text database column, token log, or log truncation rule was found on these paths. | There is no database column-size obstacle to larger *token text* here; this does not establish a bound for consumers or reverse proxies. Token text is held in an in-memory verification context (`id_store/runner_activation_ledger.ml:10-16`). |
@@ -88,6 +88,26 @@ The online bounded readers accept at most the same 4,096-byte body; the
 body, so the 4,096-byte header and fixed request-line bounds do not constrain
 its token text directly. None of these repository bounds establishes what an
 external proxy or browser will accept.
+
+## Implementation stages
+
+Stage 1 is these three documents; stage 2 is the
+Ed25519-only key-set loader and token verifier, durable state, vectors and
+online verifier integration; stage 3 is strict policy with type-level
+two-signature evidence; stage 4 is opt-in issuance; stage 5 is security and
+release documentation. Each implementation stage has its own pull request.
+
+For stage 2, the opt-in v2 production profile must load the trusted signer
+file and durable format/generation state, pass that set to the online ledger,
+and use a version-2 request wire whose token-text bound admits 2,021
+characters; the version-1 request remains v1-only.
+The 4,096-byte total body bound still fits the modeled 2,752-byte dual-Ed
+request. A test must drive that token through the online entry point and
+the ledger's live-state checks. The existing raw-key v1 profile remains
+v1-only. Stage 4 adds v2 issuance with private signing keys matched to the
+same signer file. A later algorithm provider needs a separate wire version
+or bound change to carry the 7,078-byte modeled Ed25519 + ML-DSA-65 request;
+this specification does not raise the current body limit.
 
 ## Verification cost
 
